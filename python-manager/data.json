@@ -70,6 +70,128 @@
       "batch_size": 5,
       "status": "pending",
       "assigned_accounts": null
+    },
+    "fc3deb18-1905-49a2-b560-040fab978500": {
+      "id": "fc3deb18-1905-49a2-b560-040fab978500",
+      "url": "https://x.com/Krishna16021/status/2007820854378561975?s=20",
+      "actions": [
+        {
+          "type": "VIEW",
+          "count": 1,
+          "wait": [
+            20,
+            40
+          ],
+          "selector": null
+        },
+        {
+          "type": "LIKE",
+          "count": 1,
+          "wait": null,
+          "selector": "[data-testid=\"like\"]"
+        }
+      ],
+      "batch_size": 5,
+      "status": "pending",
+      "assigned_accounts": null
+    },
+    "9d6d50e5-8204-4bec-b617-a746c066025a": {
+      "id": "9d6d50e5-8204-4bec-b617-a746c066025a",
+      "url": "https://x.com/Krishna16021/status/2007820854378561975",
+      "actions": [
+        {
+          "type": "VIEW",
+          "count": 1,
+          "wait": [
+            20,
+            40
+          ],
+          "selector": null
+        },
+        {
+          "type": "LIKE",
+          "count": 1,
+          "wait": null,
+          "selector": "[data-testid=\"like\"]"
+        }
+      ],
+      "batch_size": 5,
+      "status": "pending",
+      "assigned_accounts": null
+    },
+    "e25515af-023a-4b45-92f5-4ba1cb826fc9": {
+      "id": "e25515af-023a-4b45-92f5-4ba1cb826fc9",
+      "url": "https://x.com/Krishna16021/status/2007820854378561975",
+      "actions": [
+        {
+          "type": "VIEW",
+          "count": 1,
+          "wait": [
+            20,
+            40
+          ],
+          "selector": null
+        },
+        {
+          "type": "LIKE",
+          "count": 1,
+          "wait": null,
+          "selector": "[data-testid=\"like\"]"
+        }
+      ],
+      "batch_size": 5,
+      "status": "pending",
+      "assigned_accounts": [
+        "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b"
+      ]
+    },
+    "b6ec729c-2794-499a-804d-646a0eb42f75": {
+      "id": "b6ec729c-2794-499a-804d-646a0eb42f75",
+      "url": "https://x.com/Krishna16021/status/2007820854378561975",
+      "actions": [
+        {
+          "type": "VIEW",
+          "count": 1,
+          "wait": [
+            15,
+            20
+          ],
+          "selector": null
+        },
+        {
+          "type": "LIKE",
+          "count": 1,
+          "wait": null,
+          "selector": "[data-testid=\"like\"]"
+        }
+      ],
+      "batch_size": 5,
+      "status": "pending",
+      "assigned_accounts": null
+    },
+    "0fc44403-3fe3-488b-ade0-45e1b2e60877": {
+      "id": "0fc44403-3fe3-488b-ade0-45e1b2e60877",
+      "url": "https://x.com/youfadedwealth/status/2007832372620988545?s=20",
+      "actions": [
+        {
+          "type": "VIEW",
+          "count": 1,
+          "wait": [
+            15,
+            20
+          ],
+          "selector": null
+        },
+        {
+          "type": "LIKE",
+          "count": 1,
+          "wait": null,
+          "selector": "[data-testid=\"like\"]"
+        }
+      ],
+      "batch_size": 5,
+      "status": "pending",
+      "assigned_accounts": null
     }
   },
   "executions": {
@@ -334,10 +456,14 @@
       "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
       "action_type": "VIEW",
       "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
-      "status": "running",
+      "status": "success",
       "logs": [
         "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
-        "Opening URL"
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
       ],
       "error": null
     },
@@ -346,12 +472,14 @@
       "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
       "action_type": "VIEW",
       "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
-      "status": "running",
+      "status": "success",
       "logs": [
         "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
         "Opening URL",
         "Page loaded",
-        "Waiting 3s"
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
       ],
       "error": null
     },
@@ -360,10 +488,14 @@
       "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
       "action_type": "VIEW",
       "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
-      "status": "running",
+      "status": "success",
       "logs": [
         "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
-        "Opening URL"
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
       ],
       "error": null
     },
@@ -372,10 +504,14 @@
       "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
       "action_type": "VIEW",
       "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
-      "status": "running",
+      "status": "success",
       "logs": [
         "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
-        "Opening URL"
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
       ],
       "error": null
     },
@@ -384,10 +520,14 @@
       "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
       "action_type": "VIEW",
       "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
-      "status": "running",
+      "status": "success",
       "logs": [
         "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
-        "Opening URL"
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
       ],
       "error": null
     },
@@ -396,10 +536,14 @@
       "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
       "action_type": "VIEW",
       "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
-      "status": "running",
+      "status": "success",
       "logs": [
         "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
-        "Opening URL"
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
       ],
       "error": null
     },
@@ -408,10 +552,14 @@
       "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
       "action_type": "VIEW",
       "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
-      "status": "running",
+      "status": "success",
       "logs": [
         "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
-        "Opening URL"
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
       ],
       "error": null
     },
@@ -420,16 +568,179 @@
       "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
       "action_type": "VIEW",
       "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
-      "status": "running",
+      "status": "success",
       "logs": [
         "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
-        "Opening URL"
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
       ],
       "error": null
     },
     "d20c249a-2168-4474-8370-88548ff6d2c7": {
       "id": "d20c249a-2168-4474-8370-88548ff6d2c7",
       "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "69133657-1a12-4f5e-99e6-b49327d725cc": {
+      "id": "69133657-1a12-4f5e-99e6-b49327d725cc",
+      "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
+      "action_type": "LIKE",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Clicking [data-testid=\"like\"]",
+        "Click completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "ad703205-4eea-41d6-b415-28d9761fccc3": {
+      "id": "ad703205-4eea-41d6-b415-28d9761fccc3",
+      "task_id": "fc3deb18-1905-49a2-b560-040fab978500",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 20s",
+        "Wait completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "8eaab044-017f-4d33-bdea-9a87d662b9a1": {
+      "id": "8eaab044-017f-4d33-bdea-9a87d662b9a1",
+      "task_id": "fc3deb18-1905-49a2-b560-040fab978500",
+      "action_type": "LIKE",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Clicking [data-testid=\"like\"]",
+        "Click completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "3167007b-d960-4b4a-844f-f2f9ac4bbe81": {
+      "id": "3167007b-d960-4b4a-844f-f2f9ac4bbe81",
+      "task_id": "9d6d50e5-8204-4bec-b617-a746c066025a",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 20s",
+        "Wait completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "a9c782a1-521f-4b88-88f8-50c66e4c23a3": {
+      "id": "a9c782a1-521f-4b88-88f8-50c66e4c23a3",
+      "task_id": "9d6d50e5-8204-4bec-b617-a746c066025a",
+      "action_type": "LIKE",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Clicking [data-testid=\"like\"]",
+        "Click completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "c48fb61e-a328-46aa-b6f2-4f4e7a8cbcbf": {
+      "id": "c48fb61e-a328-46aa-b6f2-4f4e7a8cbcbf",
+      "task_id": "e25515af-023a-4b45-92f5-4ba1cb826fc9",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 20s",
+        "Wait completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "1d30f1f9-4e33-4890-8061-48174b6872f1": {
+      "id": "1d30f1f9-4e33-4890-8061-48174b6872f1",
+      "task_id": "e25515af-023a-4b45-92f5-4ba1cb826fc9",
+      "action_type": "LIKE",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Clicking [data-testid=\"like\"]",
+        "Click completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "f559eeb8-f292-411c-bdce-280130ccbda6": {
+      "id": "f559eeb8-f292-411c-bdce-280130ccbda6",
+      "task_id": "b6ec729c-2794-499a-804d-646a0eb42f75",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "failed",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 15s",
+        "Wait completed"
+      ],
+      "error": "No tab with id: 67520816."
+    },
+    "a1f4e817-a2eb-4dee-b4d3-4e9aa014db8a": {
+      "id": "a1f4e817-a2eb-4dee-b4d3-4e9aa014db8a",
+      "task_id": "b6ec729c-2794-499a-804d-646a0eb42f75",
+      "action_type": "LIKE",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Clicking [data-testid=\"like\"]",
+        "Click completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "3f89be36-44ad-43c2-b8d3-7eb415f574c6": {
+      "id": "3f89be36-44ad-43c2-b8d3-7eb415f574c6",
+      "task_id": "0fc44403-3fe3-488b-ade0-45e1b2e60877",
       "action_type": "VIEW",
       "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
       "status": "running",
@@ -439,9 +750,9 @@
       ],
       "error": null
     },
-    "69133657-1a12-4f5e-99e6-b49327d725cc": {
-      "id": "69133657-1a12-4f5e-99e6-b49327d725cc",
-      "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
+    "82de7e8e-9f61-4fd0-871e-efee4132eb14": {
+      "id": "82de7e8e-9f61-4fd0-871e-efee4132eb14",
+      "task_id": "0fc44403-3fe3-488b-ade0-45e1b2e60877",
       "action_type": "LIKE",
       "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
       "status": "running",

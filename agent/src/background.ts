@@ -205,6 +205,9 @@ class AgentConnection {
       chrome.tabs.onUpdated.addListener(listener);
     });
 
+    // Give the page a moment to fully render dynamic content
+    await new Promise((res) => setTimeout(res, 1500));
+
     this.sendStatus(execution_id, 'running', 'Page loaded');
   }
 
@@ -240,7 +243,7 @@ class AgentConnection {
 
     await chrome.scripting.executeScript({
       target: { tabId: context.tabId },
-      func: (sel: string) => {
+      func: async (sel: string) => {
         const candidates: string[] = [sel];
         const lower = sel.toLowerCase();
         if (lower.includes('like')) {
@@ -248,31 +251,42 @@ class AgentConnection {
             'button[aria-label*="like" i]',
             '[data-testid*="like" i]',
             '[data-testid="like" i]',
-            'svg[aria-label*="like" i]'
+            'svg[aria-label*="like" i]',
+            'svg[viewBox="0 0 24 24"][aria-hidden="true"][class*="r-yyyyoo"]',
+            'svg[viewBox="0 0 24 24"][aria-hidden="true"][class*="r-4qtqp9"]'
           );
         }
 
-        let found: HTMLElement | null = null;
-        for (const c of candidates) {
-          const el = document.querySelector(c) as HTMLElement | null;
-          if (el) {
-            found = el;
-            break;
+        // Wait-and-retry loop to give page time to render
+        const wait = (ms: number) => new Promise(res => setTimeout(res, ms));
+        for (let attempt = 0; attempt < 5; attempt++) {
+          let found: HTMLElement | null = null;
+          for (const c of candidates) {
+            const el = document.querySelector(c) as HTMLElement | null;
+            if (el) {
+              found = el;
+              break;
+            }
           }
+          if (found) {
+            try {
+              found.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              const evt = new MouseEvent('click', { bubbles: true, cancelable: true, view: window });
+              found.dispatchEvent(evt);
+              return { ok: true };
+            } catch (e) {
+              return { ok: false, reason: (e as Error).message };
+            }
+          }
+          await wait(400); // allow content to render
         }
-
-        if (!found) return { ok: false, reason: 'not_found' };
-        try {
-          found.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          const evt = new MouseEvent('click', { bubbles: true, cancelable: true, view: window });
-          found.dispatchEvent(evt);
-          return { ok: true };
-        } catch (e) {
-          return { ok: false, reason: (e as Error).message };
-        }
+        return { ok: false, reason: 'not_found_after_retries' };
       },
       args: [selector]
     });
+
+    // Post-click delay to let UI settle
+    await new Promise((res) => setTimeout(res, 1000));
 
     this.sendStatus(execution_id, 'running', 'Click completed');
   }
