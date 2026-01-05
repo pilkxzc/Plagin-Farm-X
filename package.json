@@ -1,0 +1,21 @@
+{
+  "name": "plagin-farm-x",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "server",
+    "agent",
+    "shared"
+  ],
+  "scripts": {
+    "install:all": "npm install && npm run install:server && npm run install:agent",
+    "install:server": "cd server && npm install",
+    "install:agent": "cd agent && npm install",
+    "dev:server": "cd server && npm run dev",
+    "build:agent": "cd agent && npm run build",
+    "start": "cd server && npm start"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

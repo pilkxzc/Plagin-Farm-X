@@ -1,0 +1,248 @@
+import { getConfig } from './config';
+
+interface AgentCommand {
+  type: string;
+  command_id: string;
+  execution_id: string;
+  params: {
+    url?: string;
+    seconds?: number;
+    selector?: string;
+  };
+}
+
+interface ExecutionContext {
+  execution_id: string;
+  tabId: number;
+}
+
+class AgentConnection {
+  private ws: WebSocket | null = null;
+  private reconnectTimer: number | null = null;
+  private heartbeatTimer: number | null = null;
+  private activeExecutions: Map<string, ExecutionContext> = new Map();
+
+  async connect(): Promise<void> {
+    const config = await getConfig();
+
+    if (!config.accountHash) {
+      console.error('Account hash not configured');
+      return;
+    }
+
+    try {
+      this.ws = new WebSocket(config.wsUrl);
+
+      this.ws.onopen = () => {
+        console.log('Connected to server');
+        this.authenticate(config.accountHash);
+        this.startHeartbeat(config.accountHash, config.heartbeatInterval);
+      };
+
+      this.ws.onmessage = (event) => {
+        this.handleMessage(JSON.parse(event.data));
+      };
+
+      this.ws.onclose = () => {
+        console.log('Disconnected from server');
+        this.scheduleReconnect();
+      };
+
+      this.ws.onerror = (error) => {
+        console.error('WebSocket error:', error);
+      };
+    } catch (error) {
+      console.error('Failed to connect:', error);
+      this.scheduleReconnect();
+    }
+  }
+
+  private authenticate(accountHash: string): void {
+    this.send({
+      type: 'auth',
+      account_hash: accountHash
+    });
+  }
+
+  private startHeartbeat(accountHash: string, interval: number): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+    }
+
+    this.heartbeatTimer = setInterval(() => {
+      this.send({
+        type: 'heartbeat',
+        account_hash: accountHash,
+        timestamp: new Date().toISOString(),
+        active_executions: Array.from(this.activeExecutions.keys())
+      });
+    }, interval) as any;
+  }
+
+  private scheduleReconnect(): void {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+    }
+
+    this.reconnectTimer = setTimeout(() => {
+      console.log('Attempting to reconnect...');
+      this.connect();
+    }, 5000) as any;
+  }
+
+  private handleMessage(message: any): void {
+    const { type } = message;
+
+    switch (type) {
+      case 'auth_success':
+        console.log('Authentication successful');
+        break;
+      case 'command':
+        this.handleCommand(message as AgentCommand);
+        break;
+      case 'error':
+        console.error('Server error:', message.message);
+        break;
+      default:
+        console.warn('Unknown message type:', type);
+    }
+  }
+
+  private async handleCommand(command: AgentCommand): Promise<void> {
+    const { execution_id, type, params } = command;
+
+    try {
+      switch (type) {
+        case 'open_url':
+          await this.openUrl(execution_id, params.url!);
+          break;
+        case 'wait':
+          await this.wait(execution_id, params.seconds!);
+          break;
+        case 'click':
+          await this.click(execution_id, params.selector!);
+          break;
+        case 'close':
+          await this.closeTab(execution_id);
+          break;
+      }
+    } catch (error) {
+      this.sendStatus(execution_id, 'failed', undefined, (error as Error).message);
+    }
+  }
+
+  private async openUrl(execution_id: string, url: string): Promise<void> {
+    this.sendStatus(execution_id, 'running', 'Opening URL');
+
+    const tab = await chrome.tabs.create({ url, active: false });
+    
+    this.activeExecutions.set(execution_id, {
+      execution_id,
+      tabId: tab.id!
+    });
+
+    // Wait for page to load
+    await new Promise<void>((resolve) => {
+      const listener = (tabId: number, changeInfo: chrome.tabs.TabChangeInfo) => {
+        if (tabId === tab.id && changeInfo.status === 'complete') {
+          chrome.tabs.onUpdated.removeListener(listener);
+          resolve();
+        }
+      };
+      chrome.tabs.onUpdated.addListener(listener);
+    });
+
+    this.sendStatus(execution_id, 'running', 'Page loaded');
+  }
+
+  private async wait(execution_id: string, seconds: number): Promise<void> {
+    this.sendStatus(execution_id, 'running', `Waiting ${seconds}s`);
+    
+    await new Promise(resolve => setTimeout(resolve, seconds * 1000));
+    
+    this.sendStatus(execution_id, 'running', 'Wait completed');
+  }
+
+  private async click(execution_id: string, selector: string): Promise<void> {
+    const context = this.activeExecutions.get(execution_id);
+    if (!context) {
+      throw new Error('Execution context not found');
+    }
+
+    this.sendStatus(execution_id, 'running', `Clicking ${selector}`);
+
+    await chrome.scripting.executeScript({
+      target: { tabId: context.tabId },
+      func: (sel: string) => {
+        const element = document.querySelector(sel) as HTMLElement;
+        if (element) {
+          element.click();
+          return true;
+        }
+        return false;
+      },
+      args: [selector]
+    });
+
+    this.sendStatus(execution_id, 'running', 'Click completed');
+  }
+
+  private async closeTab(execution_id: string): Promise<void> {
+    const context = this.activeExecutions.get(execution_id);
+    if (!context) {
+      throw new Error('Execution context not found');
+    }
+
+    await chrome.tabs.remove(context.tabId);
+    this.activeExecutions.delete(execution_id);
+    
+    this.sendStatus(execution_id, 'success', 'Execution completed');
+  }
+
+  private sendStatus(
+    execution_id: string,
+    status: 'queued' | 'running' | 'success' | 'failed',
+    log?: string,
+    error?: string
+  ): void {
+    this.send({
+      type: 'status',
+      execution_id,
+      status,
+      log,
+      error,
+      timestamp: new Date().toISOString()
+    });
+  }
+
+  private send(data: any): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(data));
+    }
+  }
+
+  disconnect(): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+    }
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+    }
+    if (this.ws) {
+      this.ws.close();
+    }
+  }
+}
+
+// Initialize connection
+const connection = new AgentConnection();
+connection.connect();
+
+// Handle extension lifecycle
+chrome.runtime.onStartup.addListener(() => {
+  connection.connect();
+});
+
+chrome.runtime.onSuspend.addListener(() => {
+  connection.disconnect();
+});
