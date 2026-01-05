@@ -1,4 +1,4 @@
-import db from './database';
+import db from '../database';
 import { v4 as uuidv4 } from 'uuid';
 import type { Task, TaskAction, TaskStatus } from '../../shared/types';
 
