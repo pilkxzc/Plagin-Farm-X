@@ -1,5 +1,25 @@
 import { getConfig } from './config';
 
+async function registerAccount(serverUrl: string, accountHash: string): Promise<void> {
+  try {
+    const res = await fetch(`${serverUrl}/api/accounts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ account_hash: accountHash, type: 'normal' })
+    });
+
+    if (res.status === 409) {
+      return; // already exists
+    }
+
+    if (!res.ok) {
+      console.error('Failed to register account', await res.text());
+    }
+  } catch (err) {
+    console.error('Error registering account', err);
+  }
+}
+
 interface AgentCommand {
   type: string;
   command_id: string;
@@ -29,6 +49,8 @@ class AgentConnection {
       console.error('Account hash not configured');
       return;
     }
+
+    await registerAccount(config.serverUrl, config.accountHash);
 
     try {
       this.ws = new WebSocket(config.wsUrl);

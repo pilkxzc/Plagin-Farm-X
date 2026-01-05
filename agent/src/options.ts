@@ -1,25 +1,55 @@
 import { saveConfig, getConfig } from './config';
 
+async function computeHash(input: string): Promise<string> {
+  const normalized = input.trim().toLowerCase();
+  const encoder = new TextEncoder();
+  const data = encoder.encode(normalized);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
   const form = document.getElementById('config-form') as HTMLFormElement;
+  const nicknameInput = document.getElementById('nickname') as HTMLInputElement;
   const accountInput = document.getElementById('accountHash') as HTMLInputElement;
   const serverInput = document.getElementById('serverUrl') as HTMLInputElement;
   const wsInput = document.getElementById('wsUrl') as HTMLInputElement;
   const status = document.getElementById('status') as HTMLDivElement;
 
   const config = await getConfig();
+  nicknameInput.value = config.nickname || '';
   accountInput.value = config.accountHash || '';
   serverInput.value = config.serverUrl;
   wsInput.value = config.wsUrl;
 
+  nicknameInput.addEventListener('input', async () => {
+    if (!nicknameInput.value.trim()) {
+      accountInput.value = '';
+      return;
+    }
+    accountInput.value = await computeHash(nicknameInput.value);
+  });
+
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+
+    if (!nicknameInput.value.trim()) {
+      status.textContent = 'Nickname is required';
+      status.style.color = 'red';
+      return;
+    }
+
+    const accountHash = accountInput.value.trim() || (await computeHash(nicknameInput.value));
+
     await saveConfig({
       serverUrl: serverInput.value.trim(),
       wsUrl: wsInput.value.trim(),
-      accountHash: accountInput.value.trim(),
+      accountHash,
+      nickname: nicknameInput.value.trim(),
       heartbeatInterval: config.heartbeatInterval || 30000
     });
+    status.style.color = 'green';
     status.textContent = 'Saved';
     setTimeout(() => (status.textContent = ''), 1500);
   });

@@ -74,9 +74,10 @@ npm run build
 3. "Load unpacked" → вибрати `agent/dist`
 
 Налаштування:
-1. Відкрити Options сторінку розширення (кнопка "Details" → "Extension options")
-2. Ввести `account_hash`, `serverUrl`, `wsUrl`
-3. Зберегти — агент підключиться автоматично
+1. Відкрити Options сторінку розширення (кнопка "Details" → "Extension options" або клік по іконці)
+2. Ввести `nickname` (з @) — `account_hash` згенерується автоматично (SHA-256 від ніка)
+3. Перевірити/змінити `serverUrl`, `wsUrl`
+4. Зберегти — агент зареєструє акаунт на сервері та підключиться
 
 ## API
 

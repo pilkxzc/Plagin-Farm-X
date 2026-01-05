@@ -14,8 +14,11 @@
 <body>
   <h3>Agent Config</h3>
   <form id="config-form">
+    <label>Nickname (with @)
+      <input id="nickname" type="text" placeholder="@nickname" required />
+    </label>
     <label>Account Hash
-      <input id="accountHash" type="text" required />
+      <input id="accountHash" type="text" readonly />
     </label>
     <label>Server URL
       <input id="serverUrl" type="text" value="http://localhost:3000" required />

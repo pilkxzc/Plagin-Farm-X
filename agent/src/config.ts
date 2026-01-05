@@ -2,6 +2,7 @@ export interface AgentConfig {
   serverUrl: string;
   wsUrl: string;
   accountHash: string;
+  nickname?: string;
   heartbeatInterval: number;
 }
 
@@ -12,6 +13,7 @@ export async function getConfig(): Promise<AgentConfig> {
     serverUrl: 'http://localhost:3000',
     wsUrl: 'ws://localhost:3001',
     accountHash: '',
+    nickname: '',
     heartbeatInterval: 30000
   };
 }
