@@ -2,75 +2,10 @@
   "accounts": {
     "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b": {
       "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
-      "nickname": "@agent-001",
+      "nickname": null,
       "status": "active"
     }
   },
-  "tasks": {
-    "c57f3362-0200-48f8-b712-2b4b1fdc900f": {
-      "id": "c57f3362-0200-48f8-b712-2b4b1fdc900f",
-      "url": "https://x.com/ArewA_96/status/2007815565000249753?s=20",
-      "actions": [
-        {
-          "type": "VIEW",
-          "count": 5,
-          "wait": [
-            3,
-            7
-          ],
-          "selector": null
-        }
-      ],
-      "batch_size": 5,
-      "status": "pending",
-      "assigned_accounts": null
-    }
-  },
-  "executions": {
-    "c8f20f4e-fe18-4c7a-bd1a-fb8343100241": {
-      "id": "c8f20f4e-fe18-4c7a-bd1a-fb8343100241",
-      "task_id": "c57f3362-0200-48f8-b712-2b4b1fdc900f",
-      "action_type": "VIEW",
-      "account_hash": null,
-      "status": "queued",
-      "logs": [],
-      "error": null
-    },
-    "cdb72cab-fbd7-4b59-b196-fafcc5af0429": {
-      "id": "cdb72cab-fbd7-4b59-b196-fafcc5af0429",
-      "task_id": "c57f3362-0200-48f8-b712-2b4b1fdc900f",
-      "action_type": "VIEW",
-      "account_hash": null,
-      "status": "queued",
-      "logs": [],
-      "error": null
-    },
-    "fcadd87a-a7c0-4c6b-b28d-5567520f0454": {
-      "id": "fcadd87a-a7c0-4c6b-b28d-5567520f0454",
-      "task_id": "c57f3362-0200-48f8-b712-2b4b1fdc900f",
-      "action_type": "VIEW",
-      "account_hash": null,
-      "status": "queued",
-      "logs": [],
-      "error": null
-    },
-    "2206ad16-9084-4322-aa18-8954d5a3f651": {
-      "id": "2206ad16-9084-4322-aa18-8954d5a3f651",
-      "task_id": "c57f3362-0200-48f8-b712-2b4b1fdc900f",
-      "action_type": "VIEW",
-      "account_hash": null,
-      "status": "queued",
-      "logs": [],
-      "error": null
-    },
-    "284fe45f-0dd2-4f1e-94db-26334b001534": {
-      "id": "284fe45f-0dd2-4f1e-94db-26334b001534",
-      "task_id": "c57f3362-0200-48f8-b712-2b4b1fdc900f",
-      "action_type": "VIEW",
-      "account_hash": null,
-      "status": "queued",
-      "logs": [],
-      "error": null
-    }
-  }
+  "tasks": {},
+  "executions": {}
 }

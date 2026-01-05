@@ -10,8 +10,9 @@ export async function getConfig(): Promise<AgentConfig> {
   const result = await chrome.storage.local.get(['config']);
   
   return result.config || {
-    serverUrl: 'http://localhost:3000',
-    wsUrl: 'ws://localhost:3001',
+    // Default to Python manager backend
+    serverUrl: 'http://localhost:8000',
+    wsUrl: 'ws://localhost:8000/ws',
     accountHash: '',
     nickname: '',
     heartbeatInterval: 30000

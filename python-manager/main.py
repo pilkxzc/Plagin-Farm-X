@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import threading
 import uuid
 import hashlib
@@ -20,6 +21,10 @@ except Exception:
     tk = None  # headless environments
 
 app = FastAPI()
+
+# logger
+logger = logging.getLogger("manager")
+logging.basicConfig(level=logging.INFO)
 
 app.add_middleware(
     CORSMiddleware,
@@ -309,12 +314,16 @@ async def list_executions():
 # WebSocket for agents
 @app.websocket("/ws")
 async def agent_ws(ws: WebSocket):
+    await ws.accept()
+
     account_hash = ws.query_params.get("account_hash")
     if not account_hash:
-        await ws.close(code=4000)
+        # Reject without 403 handshake errors
+        await ws.close(code=4401)
         return
 
-    await ws.accept()
+    # Log connection attempt
+    logger.info(f"Agent connected handshake: {account_hash}")
 
     async with state.lock:
         # auto-create account if not present
@@ -703,9 +712,13 @@ class GuiApp:
                 if len(parts) >= 2:
                     h = parts[1].strip()
                     # find full hash from state
-                    for acc in state.accounts:
-                        if acc.account_hash.startswith(h):
-                            assigned.append(acc.account_hash)
+                    for acc in state.accounts.values():
+                        if isinstance(acc, dict):
+                            ah = acc.get("account_hash", "")
+                        else:
+                            ah = getattr(acc, "account_hash", "")
+                        if ah.startswith(h):
+                            assigned.append(ah)
                             break
 
         payload = {
@@ -818,6 +831,7 @@ class GuiApp:
         """Load accounts and task accounts on startup."""
         self.refresh_accounts()
         self._refresh_task_accounts()
+        self.refresh_agents()
         self.refresh_tasks()
 
     def _refresh_status(self) -> None:

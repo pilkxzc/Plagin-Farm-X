@@ -47,20 +47,22 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const nickname = nicknameInput.value.trim();
+    const hashInput = accountInput.value.trim().toLowerCase();
 
-    if (!nicknameInput.value.trim()) {
-      status.textContent = 'Nickname is required';
+    if (!nickname && !hashInput) {
+      status.textContent = 'Enter nickname or paste hash';
       status.style.color = 'red';
       return;
     }
 
-    const accountHash = accountInput.value.trim() || (await computeHash(nicknameInput.value));
+    const accountHash = hashInput || (await computeHash(nickname));
 
     await saveConfig({
       serverUrl: serverInput.value.trim(),
       wsUrl: wsInput.value.trim(),
       accountHash,
-      nickname: nicknameInput.value.trim(),
+      nickname,
       heartbeatInterval: config.heartbeatInterval || 30000
     });
     status.style.color = 'green';

@@ -58,7 +58,12 @@ class AgentConnection {
     await registerAccount(config.serverUrl, config.accountHash);
 
     try {
-      this.ws = new WebSocket(config.wsUrl);
+      // Always send account_hash as query param (required by Python manager ws)
+      const url = config.wsUrl.includes('?')
+        ? `${config.wsUrl}&account_hash=${encodeURIComponent(config.accountHash)}`
+        : `${config.wsUrl}?account_hash=${encodeURIComponent(config.accountHash)}`;
+
+      this.ws = new WebSocket(url);
 
       this.ws.onopen = () => {
         console.log('Connected to server');
