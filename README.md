@@ -41,6 +41,10 @@ Task Manager для браузерних профілів з real-time керу�
     config.ts      - Configuration
   manifest.json    - Extension manifest
 
+/python-manager   - Lightweight FastAPI manager (для тесту в Python)
+  main.py         - REST + WS сервер
+  requirements.txt
+
 /shared          - Спільні типи
   types.ts         - TypeScript interfaces
 ```
@@ -67,6 +71,23 @@ cd agent
 npm install
 npm run build
 ```
+
+### Python Manager (альтернативний тестовий сервер)
+
+```bash
+cd python-manager
+pip install -r requirements.txt
+python main.py  # або uvicorn main:app --reload --port 8000
+```
+
+API/WS:
+- REST: http://localhost:8000
+  - POST /api/accounts {account_hash, nickname?}
+  - POST /api/tasks {url, actions:[{type, count, wait?, selector?}], batch_size?}
+  - GET /api/tasks, /api/tasks/{id}/executions, /api/executions
+- WS для агентів: ws://localhost:8000/ws?account_hash=...
+  - Надсилає {type:"command", execution_id, commands:[...]} коли є черга
+  - Приймає {type:"status", execution_id, status, log?, error?}
 
 Встановлення в Chrome:
 1. Відкрити `chrome://extensions/`
