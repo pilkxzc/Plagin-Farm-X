@@ -436,13 +436,14 @@ class GuiApp:
         ttk.Label(acc_tab, text="Server URL").grid(row=0, column=0, sticky="w")
         ttk.Entry(acc_tab, textvariable=self.server_url, width=40).grid(row=0, column=1, sticky="we", pady=2)
 
-        ttk.Label(acc_tab, text="Nickname (@)").grid(row=1, column=0, sticky="w")
-        nick_entry = ttk.Entry(acc_tab, textvariable=self.nickname, width=30)
+        ttk.Label(acc_tab, text="Nickname or Hash").grid(row=1, column=0, sticky="w")
+        nick_entry = ttk.Entry(acc_tab, textvariable=self.nickname, width=64)
         nick_entry.grid(row=1, column=1, sticky="we", pady=2)
         nick_entry.bind("<KeyRelease>", lambda _: self._update_hash())
 
         ttk.Label(acc_tab, text="Account Hash").grid(row=2, column=0, sticky="w")
-        ttk.Entry(acc_tab, textvariable=self.account_hash, width=64, state="readonly").grid(row=2, column=1, sticky="we", pady=2)
+        hash_entry = ttk.Entry(acc_tab, textvariable=self.account_hash, width=64)
+        hash_entry.grid(row=2, column=1, sticky="we", pady=2)
 
         ttk.Button(acc_tab, text="Register Account", command=self.register_account).grid(row=3, column=1, sticky="w", pady=4)
 
@@ -544,7 +545,17 @@ class GuiApp:
         self.root.rowconfigure(1, weight=0)
 
     def _update_hash(self) -> None:
-        self.account_hash.set(compute_hash(self.nickname.get()))
+        """If nickname looks like SHA-256 hash (64 hex), use as-is. Otherwise compute."""
+        val = self.nickname.get().strip()
+        # Check if it's already a 64-char hex string (SHA-256)
+        if len(val) == 64:
+            try:
+                int(val, 16)  # valid hex?
+                self.account_hash.set(val)
+                return
+            except ValueError:
+                pass
+        self.account_hash.set(compute_hash(val))
 
     def _log(self, msg: str) -> None:
         if not self.log_box:
