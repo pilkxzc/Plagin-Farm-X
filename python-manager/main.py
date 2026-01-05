@@ -2,6 +2,8 @@ import asyncio
 import threading
 import uuid
 import hashlib
+import json
+from pathlib import Path
 from collections import deque
 from typing import Dict, Deque, List, Optional, Any
 
@@ -48,6 +50,7 @@ class Task(BaseModel):
     actions: List[TaskAction]
     batch_size: int = 5
     status: str = "pending"
+    assigned_accounts: Optional[List[str]] = None  # specific account_hashes or None for all
 
 
 class Execution(BaseModel):
@@ -69,9 +72,13 @@ class CreateTaskRequest(BaseModel):
     url: str
     actions: List[TaskAction]
     batch_size: Optional[int] = 5
+    assigned_accounts: Optional[List[str]] = None  # specific account_hashes
 
 
 # State
+DATA_FILE = Path(__file__).parent / "data.json"
+
+
 class State:
     def __init__(self) -> None:
         self.accounts: Dict[str, Account] = {}
@@ -81,6 +88,33 @@ class State:
         self.agent_connections: Dict[str, WebSocket] = {}
         self.round_robin: Deque[str] = deque()
         self.lock = asyncio.Lock()
+        self._load()
+
+    def _load(self) -> None:
+        if not DATA_FILE.exists():
+            return
+        try:
+            data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
+            for h, acc in data.get("accounts", {}).items():
+                self.accounts[h] = Account(**acc)
+            for tid, t in data.get("tasks", {}).items():
+                self.tasks[tid] = Task(**t)
+            for eid, ex in data.get("executions", {}).items():
+                self.executions[eid] = Execution(**ex)
+            # rebuild queue from queued executions
+            for eid, ex in self.executions.items():
+                if ex.status == "queued":
+                    self.exec_queue.append(eid)
+        except Exception as e:
+            print(f"Failed to load state: {e}")
+
+    def _save(self) -> None:
+        data = {
+            "accounts": {h: acc.model_dump() for h, acc in self.accounts.items()},
+            "tasks": {tid: t.model_dump() for tid, t in self.tasks.items()},
+            "executions": {eid: ex.model_dump() for eid, ex in self.executions.items()},
+        }
+        DATA_FILE.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
 
     def log_execution(self, execution_id: str, message: str) -> None:
         exe = self.executions.get(execution_id)
@@ -135,38 +169,64 @@ async def build_commands(execution_id: str, url: str, action: TaskAction) -> Lis
 
 async def dispatcher() -> None:
     while True:
-        await asyncio.sleep(0.2)
+        await asyncio.sleep(0.5)
         async with state.lock:
-            if not state.exec_queue or not state.agent_connections:
+            if not state.exec_queue:
                 continue
 
-            # rotate agents
-            agent_hash = state.round_robin[0]
-            state.round_robin.rotate(-1)
-            exec_id = state.exec_queue.popleft()
+            # Get execution
+            exec_id = state.exec_queue[0]
             execution = state.executions.get(exec_id)
             if not execution:
+                state.exec_queue.popleft()
                 continue
 
-            ws = state.agent_connections.get(agent_hash)
-            if not ws:
-                state.exec_queue.append(exec_id)
-                continue
-
-            execution.account_hash = agent_hash
-            execution.status = "running"
+            # Find task
             task = state.tasks.get(execution.task_id)
             if not task:
                 execution.status = "failed"
                 execution.error = "Task missing"
+                state.exec_queue.popleft()
+                state._save()
                 continue
+
+            # Determine eligible accounts
+            if task.assigned_accounts:
+                eligible = [h for h in task.assigned_accounts if h in state.accounts and state.accounts[h].status == "active"]
+            else:
+                eligible = [h for h, acc in state.accounts.items() if acc.status == "active"]
+
+            if not eligible:
+                # no accounts available, skip this cycle
+                continue
+
+            # Prefer connected agents, fallback to any eligible
+            connected_eligible = [h for h in eligible if h in state.agent_connections]
+            if connected_eligible:
+                agent_hash = connected_eligible[0]
+            else:
+                # no connected agent — keep in queue, wait
+                continue
+
+            # Pop from queue and assign
+            state.exec_queue.popleft()
+            execution.account_hash = agent_hash
+            execution.status = "running"
+
             action = next((a for a in task.actions if a.type == execution.action_type), None)
             if not action:
                 execution.status = "failed"
                 execution.error = "Action missing"
+                state._save()
                 continue
 
             commands = await build_commands(exec_id, task.url, action)
+            ws = state.agent_connections.get(agent_hash)
+            if not ws:
+                execution.status = "queued"
+                state.exec_queue.appendleft(exec_id)
+                continue
+
             try:
                 await ws.send_json({
                     "type": "command",
@@ -174,10 +234,11 @@ async def dispatcher() -> None:
                     "commands": commands
                 })
                 state.log_execution(exec_id, f"sent to {agent_hash}")
-            except Exception as exc:  # noqa: BLE001
+                state._save()
+            except Exception as exc:
                 execution.status = "queued"
                 execution.error = str(exc)
-                state.exec_queue.append(exec_id)
+                state.exec_queue.appendleft(exec_id)
                 state.agent_connections.pop(agent_hash, None)
                 try:
                     await ws.close()
@@ -198,6 +259,7 @@ async def create_account(payload: CreateAccountRequest):
             return state.accounts[payload.account_hash]
         acc = Account(account_hash=payload.account_hash, nickname=payload.nickname)
         state.accounts[payload.account_hash] = acc
+        state._save()
         return acc
 
 
@@ -209,7 +271,13 @@ async def list_accounts():
 @app.post("/api/tasks")
 async def create_task(payload: CreateTaskRequest):
     task_id = str(uuid.uuid4())
-    task = Task(id=task_id, url=payload.url, actions=payload.actions, batch_size=payload.batch_size or 5)
+    task = Task(
+        id=task_id,
+        url=payload.url,
+        actions=payload.actions,
+        batch_size=payload.batch_size or 5,
+        assigned_accounts=payload.assigned_accounts
+    )
     async with state.lock:
         state.tasks[task_id] = task
         # flatten into executions
@@ -219,6 +287,7 @@ async def create_task(payload: CreateTaskRequest):
                 exe = Execution(id=exe_id, task_id=task_id, action_type=action.type)
                 state.executions[exe_id] = exe
                 state.exec_queue.append(exe_id)
+        state._save()
         return task
 
 
@@ -251,6 +320,7 @@ async def agent_ws(ws: WebSocket):
         # auto-create account if not present
         if account_hash not in state.accounts:
             state.accounts[account_hash] = Account(account_hash=account_hash)
+            state._save()
         state.agent_connections[account_hash] = ws
         if account_hash not in state.round_robin:
             state.round_robin.append(account_hash)
@@ -295,6 +365,7 @@ async def delete_account(account_hash: str):
     async with state.lock:
         if account_hash in state.accounts:
             del state.accounts[account_hash]
+            state._save()
             return {"deleted": account_hash}
     return {"error": "not found"}
 
@@ -305,6 +376,7 @@ async def update_account_status(account_hash: str, body: dict):
         acc = state.accounts.get(account_hash)
         if acc:
             acc.status = body.get("status", acc.status)
+            state._save()
             return acc
     return {"error": "not found"}
 
@@ -322,6 +394,7 @@ async def delete_task(task_id: str):
                     state.exec_queue.remove(eid)
                 except ValueError:
                     pass
+            state._save()
             return {"deleted": task_id}
     return {"error": "not found"}
 
@@ -412,6 +485,16 @@ class GuiApp:
 
         ttk.Label(task_tab, text="Batch size").grid(row=row, column=0, sticky="w")
         ttk.Entry(task_tab, textvariable=self.batch_size, width=10).grid(row=row, column=1, sticky="w", pady=2)
+        row += 1
+
+        # Account selection for targeting specific agents
+        ttk.Label(task_tab, text="Assign to accounts (Ctrl+click)").grid(row=row, column=0, sticky="nw")
+        acc_frame = ttk.Frame(task_tab)
+        acc_frame.grid(row=row, column=1, sticky="we", pady=2)
+        self.task_accounts_list = tk.Listbox(acc_frame, height=4, selectmode="multiple", exportselection=False) if tk else None
+        if self.task_accounts_list:
+            self.task_accounts_list.pack(side="left", fill="x", expand=True)
+        ttk.Button(acc_frame, text="Refresh", command=self._refresh_task_accounts).pack(side="left", padx=4)
         row += 1
 
         ttk.Button(task_tab, text="Create Task", command=self.create_task).grid(row=row, column=1, sticky="w", pady=6)
@@ -517,6 +600,25 @@ class GuiApp:
         for acc in data:
             self.accounts_list.insert("end", f"{acc.get('nickname') or ''} {acc.get('account_hash')} ({acc.get('status','')})")
 
+    def _refresh_task_accounts(self) -> None:
+        """Refresh account list in Tasks tab for task assignment."""
+        def job():
+            resp = self._safe_request_sync("GET", "/api/accounts")
+            if resp and resp.ok and self.task_accounts_list:
+                data = resp.json()
+                self.root.after(0, lambda: self._fill_task_accounts(data))
+        self._run_bg(job)
+
+    def _fill_task_accounts(self, data: List[dict]) -> None:
+        if not self.task_accounts_list:
+            return
+        self.task_accounts_list.delete(0, "end")
+        for acc in data:
+            nick = acc.get("nickname") or ""
+            h = acc.get("account_hash", "")[:8]
+            status = acc.get("status", "")
+            self.task_accounts_list.insert("end", f"{nick} | {h} | {status}")
+
     def _get_selected_account_hash(self) -> Optional[str]:
         if not self.accounts_list:
             return None
@@ -564,11 +666,28 @@ class GuiApp:
             messagebox.showwarning("Validation", "Set VIEW or LIKE count")
             return
 
+        # Get selected account hashes
+        assigned: List[str] = []
+        if self.task_accounts_list:
+            for idx in self.task_accounts_list.curselection():
+                line = self.task_accounts_list.get(idx)
+                # format: "nickname | hash[:8] | status"
+                parts = line.split("|")
+                if len(parts) >= 2:
+                    h = parts[1].strip()
+                    # find full hash from state
+                    for acc in state.accounts:
+                        if acc.account_hash.startswith(h):
+                            assigned.append(acc.account_hash)
+                            break
+
         payload = {
             "url": self.url.get().strip(),
             "actions": actions,
             "batch_size": self.batch_size.get() or 5,
         }
+        if assigned:
+            payload["assigned_accounts"] = assigned
 
         def job():
             resp = self._safe_request_sync("POST", "/api/tasks", json=payload)
@@ -626,7 +745,9 @@ class GuiApp:
             return
         self.tasks_list.delete(0, "end")
         for task in data:
-            self.tasks_list.insert("end", f"{task.get('id')[:6]} | {task.get('status')} | {task.get('url')}")
+            assigned = task.get("assigned_accounts") or []
+            assigned_str = f" [{len(assigned)} acc]" if assigned else " [all]"
+            self.tasks_list.insert("end", f"{task.get('id')[:6]} | {task.get('status')}{assigned_str} | {task.get('url')}")
 
     def refresh_executions(self) -> None:
         def job():
