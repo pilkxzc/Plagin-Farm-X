@@ -74,8 +74,9 @@ npm run build
 3. "Load unpacked" → вибрати `agent/dist`
 
 Налаштування:
-1. В Chrome Storage встановити `account_hash`
-2. Extension автоматично підключиться до сервера
+1. Відкрити Options сторінку розширення (кнопка "Details" → "Extension options")
+2. Ввести `account_hash`, `serverUrl`, `wsUrl`
+3. Зберегти — агент підключиться автоматично
 
 ## API
 

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Plagin Farm X Agent</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 16px; }
+    label { display: block; margin-top: 12px; }
+    input { width: 100%; padding: 6px; margin-top: 4px; box-sizing: border-box; }
+    button { margin-top: 16px; padding: 8px 12px; }
+    #status { color: green; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <h3>Agent Config</h3>
+  <form id="config-form">
+    <label>Account Hash
+      <input id="accountHash" type="text" required />
+    </label>
+    <label>Server URL
+      <input id="serverUrl" type="text" value="http://localhost:3000" required />
+    </label>
+    <label>WebSocket URL
+      <input id="wsUrl" type="text" value="ws://localhost:3001" required />
+    </label>
+    <button type="submit">Save</button>
+    <div id="status"></div>
+  </form>
+  <script src="options.js"></script>
+</body>
+</html>

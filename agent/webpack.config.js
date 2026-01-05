@@ -5,7 +5,8 @@ module.exports = {
   mode: 'production',
   entry: {
     background: './src/background.ts',
-    content: './src/content.ts'
+    content: './src/content.ts',
+    options: './src/options.ts'
   },
   output: {
     path: path.resolve(__dirname, 'dist'),
@@ -26,7 +27,8 @@ module.exports = {
   plugins: [
     new CopyPlugin({
       patterns: [
-        { from: 'manifest.json', to: 'manifest.json' }
+        { from: 'manifest.json', to: 'manifest.json' },
+        { from: 'options.html', to: 'options.html' }
       ]
     })
   ]
