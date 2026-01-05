@@ -1,11 +1,21 @@
 import asyncio
+import threading
 import uuid
+import hashlib
 from collections import deque
 from typing import Dict, Deque, List, Optional, Any
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Body
+import requests
+import concurrent.futures
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+
+try:
+    import tkinter as tk
+    from tkinter import ttk, messagebox
+except Exception:
+    tk = None  # headless environments
 
 app = FastAPI()
 
@@ -83,6 +93,11 @@ state = State()
 
 
 # Helpers
+def compute_hash(nickname: str) -> str:
+    normalized = nickname.strip().lower()
+    return hashlib.sha256(normalized.encode('utf-8')).hexdigest()
+
+
 async def build_commands(execution_id: str, url: str, action: TaskAction) -> List[Dict[str, Any]]:
     cmds: List[Dict[str, Any]] = []
     cmds.append({
@@ -275,7 +290,238 @@ async def root():
     return {"status": "ok", "accounts": len(state.accounts), "tasks": len(state.tasks), "queue": len(state.exec_queue)}
 
 
-if __name__ == "__main__":
+class GuiApp:
+    def __init__(self, root: "tk.Tk", server_url: str = "http://localhost:8000") -> None:
+        self.root = root
+        self.root.title("Plagin Farm X - Python Manager")
+        self.server_url = tk.StringVar(value=server_url)
+        self.nickname = tk.StringVar(value="@agent-001")
+        self.account_hash = tk.StringVar(value=compute_hash("@agent-001"))
+        self.url = tk.StringVar(value="https://x.com/post/123")
+        self.view_count = tk.IntVar(value=5)
+        self.like_count = tk.IntVar(value=0)
+        self.wait_min = tk.IntVar(value=3)
+        self.wait_max = tk.IntVar(value=7)
+        self.batch_size = tk.IntVar(value=5)
+        self.status_label = tk.StringVar(value="status: idle")
+        self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=4)
+
+        self._build_ui()
+        self._schedule_status()
+
+    def _build_ui(self) -> None:
+        notebook = ttk.Notebook(self.root)
+        notebook.grid(row=0, column=0, sticky="nsew")
+        self.root.columnconfigure(0, weight=1)
+        self.root.rowconfigure(0, weight=1)
+
+        # Accounts tab
+        acc_tab = ttk.Frame(notebook, padding=10)
+        notebook.add(acc_tab, text="Accounts")
+
+        ttk.Label(acc_tab, text="Server URL").grid(row=0, column=0, sticky="w")
+        ttk.Entry(acc_tab, textvariable=self.server_url, width=40).grid(row=0, column=1, sticky="we", pady=2)
+
+        ttk.Label(acc_tab, text="Nickname (@)").grid(row=1, column=0, sticky="w")
+        nick_entry = ttk.Entry(acc_tab, textvariable=self.nickname, width=30)
+        nick_entry.grid(row=1, column=1, sticky="we", pady=2)
+        nick_entry.bind("<KeyRelease>", lambda _: self._update_hash())
+
+        ttk.Label(acc_tab, text="Account Hash").grid(row=2, column=0, sticky="w")
+        ttk.Entry(acc_tab, textvariable=self.account_hash, width=64, state="readonly").grid(row=2, column=1, sticky="we", pady=2)
+
+        ttk.Button(acc_tab, text="Register Account", command=self.register_account).grid(row=3, column=1, sticky="w", pady=4)
+
+        ttk.Button(acc_tab, text="Refresh Accounts", command=self.refresh_accounts).grid(row=3, column=0, sticky="w", pady=4)
+
+        self.accounts_list = tk.Listbox(acc_tab, height=8) if tk else None
+        if self.accounts_list:
+            self.accounts_list.grid(row=4, column=0, columnspan=2, sticky="nsew", pady=4)
+            acc_tab.rowconfigure(4, weight=1)
+
+        # Tasks tab
+        task_tab = ttk.Frame(notebook, padding=10)
+        notebook.add(task_tab, text="Tasks")
+
+        ttk.Label(task_tab, text="Target URL").grid(row=0, column=0, sticky="w")
+        ttk.Entry(task_tab, textvariable=self.url, width=60).grid(row=0, column=1, sticky="we", pady=2)
+
+        row = 1
+        ttk.Label(task_tab, text="VIEW count").grid(row=row, column=0, sticky="w")
+        ttk.Entry(task_tab, textvariable=self.view_count, width=10).grid(row=row, column=1, sticky="w", pady=2)
+        row += 1
+
+        ttk.Label(task_tab, text="LIKE count").grid(row=row, column=0, sticky="w")
+        ttk.Entry(task_tab, textvariable=self.like_count, width=10).grid(row=row, column=1, sticky="w", pady=2)
+        row += 1
+
+        ttk.Label(task_tab, text="Wait min-max (sec)").grid(row=row, column=0, sticky="w")
+        wait_frame = ttk.Frame(task_tab)
+        wait_frame.grid(row=row, column=1, sticky="w", pady=2)
+        ttk.Entry(wait_frame, textvariable=self.wait_min, width=6).grid(row=0, column=0)
+        ttk.Label(wait_frame, text="-").grid(row=0, column=1)
+        ttk.Entry(wait_frame, textvariable=self.wait_max, width=6).grid(row=0, column=2)
+        row += 1
+
+        ttk.Label(task_tab, text="Batch size").grid(row=row, column=0, sticky="w")
+        ttk.Entry(task_tab, textvariable=self.batch_size, width=10).grid(row=row, column=1, sticky="w", pady=2)
+        row += 1
+
+        ttk.Button(task_tab, text="Create Task", command=self.create_task).grid(row=row, column=1, sticky="w", pady=6)
+        ttk.Button(task_tab, text="Refresh Tasks", command=self.refresh_tasks).grid(row=row, column=0, sticky="w", pady=6)
+        row += 1
+
+        self.tasks_list = tk.Listbox(task_tab, height=8) if tk else None
+        if self.tasks_list:
+            self.tasks_list.grid(row=row, column=0, columnspan=2, sticky="nsew", pady=4)
+            task_tab.rowconfigure(row, weight=1)
+
+        # Logs tab
+        log_tab = ttk.Frame(notebook, padding=10)
+        notebook.add(log_tab, text="Logs")
+        self.log_box = tk.Text(log_tab, height=18, width=90, state="disabled") if tk else None
+        if self.log_box:
+            self.log_box.grid(row=0, column=0, sticky="nsew")
+            log_tab.rowconfigure(0, weight=1)
+            log_tab.columnconfigure(0, weight=1)
+
+        # Status line
+        status_frame = ttk.Frame(self.root, padding=6)
+        status_frame.grid(row=1, column=0, sticky="we")
+        ttk.Label(status_frame, textvariable=self.status_label).grid(row=0, column=0, sticky="w")
+        self.root.rowconfigure(1, weight=0)
+
+    def _update_hash(self) -> None:
+        self.account_hash.set(compute_hash(self.nickname.get()))
+
+    def _log(self, msg: str) -> None:
+        if not self.log_box:
+            return
+        self.log_box.configure(state="normal")
+        self.log_box.insert("end", msg + "\n")
+        self.log_box.see("end")
+        self.log_box.configure(state="disabled")
+
+    def _run_bg(self, fn, *args, **kwargs):
+        self.executor.submit(fn, *args, **kwargs)
+
+    def _safe_request_sync(self, method: str, path: str, json: Optional[dict] = None) -> Optional[requests.Response]:
+        try:
+            resp = requests.request(method, self.server_url.get().rstrip("/") + path, json=json, timeout=5)
+            return resp
+        except Exception as exc:  # noqa: BLE001
+            self._set_status(f"status: error {exc}")
+            self._log(f"ERR {method} {path}: {exc}")
+            return None
+
+    def _set_status(self, text: str) -> None:
+        self.root.after(0, lambda: self.status_label.set(text))
+
+    def register_account(self) -> None:
+        payload = {"account_hash": self.account_hash.get(), "nickname": self.nickname.get()}
+
+        def job():
+            resp = self._safe_request_sync("POST", "/api/accounts", json=payload)
+            if not resp:
+                return
+            if resp.ok:
+                self._set_status("status: account registered")
+                self._log(f"Account registered: {payload['account_hash']}")
+            else:
+                self._set_status(f"status: account error {resp.status_code}")
+                self._log(f"Account error: {resp.text}")
+
+        self._run_bg(job)
+
+    def refresh_accounts(self) -> None:
+        def job():
+            resp = self._safe_request_sync("GET", "/api/accounts")
+            if resp and resp.ok and self.accounts_list:
+                data = resp.json()
+                self.root.after(0, lambda: self._fill_accounts(data))
+        self._run_bg(job)
+
+    def _fill_accounts(self, data: List[dict]) -> None:
+        if not self.accounts_list:
+            return
+        self.accounts_list.delete(0, "end")
+        for acc in data:
+            self.accounts_list.insert("end", f"{acc.get('nickname') or ''} {acc.get('account_hash')} ({acc.get('status','')})")
+
+    def create_task(self) -> None:
+        actions: List[dict] = []
+        if self.view_count.get() > 0:
+            wait = [self.wait_min.get(), self.wait_max.get()] if self.wait_min.get() and self.wait_max.get() else None
+            actions.append({"type": "VIEW", "count": self.view_count.get(), "wait": wait})
+        if self.like_count.get() > 0:
+            actions.append({"type": "LIKE", "count": self.like_count.get(), "selector": '[data-testid="like"]'})
+        if not actions:
+            messagebox.showwarning("Validation", "Set VIEW or LIKE count")
+            return
+
+        payload = {
+            "url": self.url.get().strip(),
+            "actions": actions,
+            "batch_size": self.batch_size.get() or 5,
+        }
+
+        def job():
+            resp = self._safe_request_sync("POST", "/api/tasks", json=payload)
+            if not resp:
+                return
+            if resp.ok:
+                self._set_status("status: task created")
+                self._log(f"Task created for {payload['url']}")
+            else:
+                self._set_status(f"status: task error {resp.status_code}")
+                self._log(f"Task error: {resp.text}")
+
+        self._run_bg(job)
+
+    def refresh_tasks(self) -> None:
+        def job():
+            resp = self._safe_request_sync("GET", "/api/tasks")
+            if resp and resp.ok and self.tasks_list:
+                data = resp.json()
+                self.root.after(0, lambda: self._fill_tasks(data))
+        self._run_bg(job)
+
+    def _fill_tasks(self, data: List[dict]) -> None:
+        if not self.tasks_list:
+            return
+        self.tasks_list.delete(0, "end")
+        for task in data:
+            self.tasks_list.insert("end", f"{task.get('id')[:6]} | {task.get('status')} | {task.get('url')}")
+
+    def _schedule_status(self) -> None:
+        self.root.after(1500, self._refresh_status)
+
+    def _refresh_status(self) -> None:
+        def job():
+            resp = self._safe_request_sync("GET", "/")
+            if resp and resp.ok:
+                data = resp.json()
+                self._set_status(
+                    f"status: ok | accounts {data.get('accounts')} | tasks {data.get('tasks')} | queue {data.get('queue')}"
+                )
+            self._schedule_status()
+
+        self._run_bg(job)
+
+
+def run_server_blocking() -> None:
     import uvicorn
 
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=False, log_level="info")
+
+
+if __name__ == "__main__":
+    if tk is None:
+        run_server_blocking()
+    else:
+        server_thread = threading.Thread(target=run_server_blocking, daemon=True)
+        server_thread.start()
+
+        root = tk.Tk()
+        GuiApp(root)
+        root.mainloop()

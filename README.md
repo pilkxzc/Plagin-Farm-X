@@ -77,7 +77,8 @@ npm run build
 ```bash
 cd python-manager
 pip install -r requirements.txt
-python main.py  # або uvicorn main:app --reload --port 8000
+python main.py  # відкриє GUI + підніме сервер на 8000
+# якщо без GUI: uvicorn main:app --reload --port 8000
 ```
 
 API/WS:

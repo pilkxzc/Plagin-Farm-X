@@ -16,12 +16,26 @@ document.addEventListener('DOMContentLoaded', async () => {
   const serverInput = document.getElementById('serverUrl') as HTMLInputElement;
   const wsInput = document.getElementById('wsUrl') as HTMLInputElement;
   const status = document.getElementById('status') as HTMLDivElement;
+  const connectState = document.getElementById('connect-state') as HTMLDivElement;
 
   const config = await getConfig();
   nicknameInput.value = config.nickname || '';
   accountInput.value = config.accountHash || '';
   serverInput.value = config.serverUrl;
   wsInput.value = config.wsUrl;
+
+  const updateConnectState = async () => {
+    const { lastStatus } = await chrome.storage.local.get(['lastStatus']);
+    if (!lastStatus) {
+      connectState.textContent = 'Status: unknown';
+      connectState.style.color = 'gray';
+      return;
+    }
+    connectState.textContent = `Status: ${lastStatus.status}${lastStatus.detail ? ' - ' + lastStatus.detail : ''}`;
+    connectState.style.color = lastStatus.status === 'connected' ? 'green' : lastStatus.status === 'error' ? 'red' : 'orange';
+  };
+  await updateConnectState();
+  setInterval(updateConnectState, 3000);
 
   nicknameInput.addEventListener('input', async () => {
     if (!nicknameInput.value.trim()) {

@@ -42,11 +42,16 @@ class AgentConnection {
   private heartbeatTimer: number | null = null;
   private activeExecutions: Map<string, ExecutionContext> = new Map();
 
+  private async setStatus(status: string, detail?: string): Promise<void> {
+    await chrome.storage.local.set({ lastStatus: { status, detail, ts: Date.now() } });
+  }
+
   async connect(): Promise<void> {
     const config = await getConfig();
 
     if (!config.accountHash) {
       console.error('Account hash not configured');
+      await this.setStatus('missing_hash', 'Set account hash in options');
       return;
     }
 
@@ -57,6 +62,7 @@ class AgentConnection {
 
       this.ws.onopen = () => {
         console.log('Connected to server');
+        this.setStatus('connected');
         this.authenticate(config.accountHash);
         this.startHeartbeat(config.accountHash, config.heartbeatInterval);
       };
@@ -67,14 +73,17 @@ class AgentConnection {
 
       this.ws.onclose = () => {
         console.log('Disconnected from server');
+        this.setStatus('disconnected');
         this.scheduleReconnect();
       };
 
       this.ws.onerror = (error) => {
         console.error('WebSocket error:', error);
+        this.setStatus('error', String(error));
       };
     } catch (error) {
       console.error('Failed to connect:', error);
+      this.setStatus('error', String(error));
       this.scheduleReconnect();
     }
   }
@@ -118,12 +127,14 @@ class AgentConnection {
     switch (type) {
       case 'auth_success':
         console.log('Authentication successful');
+        this.setStatus('connected');
         break;
       case 'command':
         this.handleCommand(message as AgentCommand);
         break;
       case 'error':
         console.error('Server error:', message.message);
+        this.setStatus('error', message.message);
         break;
       default:
         console.warn('Unknown message type:', type);
