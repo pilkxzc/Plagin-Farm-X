@@ -6,6 +6,449 @@
       "status": "active"
     }
   },
-  "tasks": {},
-  "executions": {}
+  "tasks": {
+    "8dd94190-4b8d-40e5-ae07-fcd2533432ab": {
+      "id": "8dd94190-4b8d-40e5-ae07-fcd2533432ab",
+      "url": "https://x.com/Krishna16021/status/2007820854378561975?s=20",
+      "actions": [
+        {
+          "type": "VIEW",
+          "count": 5,
+          "wait": [
+            3,
+            7
+          ],
+          "selector": null
+        }
+      ],
+      "batch_size": 5,
+      "status": "pending",
+      "assigned_accounts": [
+        "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b"
+      ]
+    },
+    "e40e7b68-5052-4198-b5ad-60ff6b59ed44": {
+      "id": "e40e7b68-5052-4198-b5ad-60ff6b59ed44",
+      "url": "https://x.com/Krishna16021/status/2007820854378561975?s=20",
+      "actions": [
+        {
+          "type": "VIEW",
+          "count": 10,
+          "wait": [
+            3,
+            7
+          ],
+          "selector": null
+        }
+      ],
+      "batch_size": 5,
+      "status": "pending",
+      "assigned_accounts": [
+        "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b"
+      ]
+    },
+    "e2c048a7-a24d-4af2-a239-80125515768b": {
+      "id": "e2c048a7-a24d-4af2-a239-80125515768b",
+      "url": "https://x.com/Krishna16021/status/2007820854378561975?s=20",
+      "actions": [
+        {
+          "type": "VIEW",
+          "count": 10,
+          "wait": [
+            3,
+            7
+          ],
+          "selector": null
+        },
+        {
+          "type": "LIKE",
+          "count": 1,
+          "wait": null,
+          "selector": "[data-testid=\"like\"]"
+        }
+      ],
+      "batch_size": 5,
+      "status": "pending",
+      "assigned_accounts": null
+    }
+  },
+  "executions": {
+    "c955b62e-383e-4e6c-a5db-c85b47ff6638": {
+      "id": "c955b62e-383e-4e6c-a5db-c85b47ff6638",
+      "task_id": "8dd94190-4b8d-40e5-ae07-fcd2533432ab",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "655c471b-05ad-4d1a-9b9b-6299ba45fb6e": {
+      "id": "655c471b-05ad-4d1a-9b9b-6299ba45fb6e",
+      "task_id": "8dd94190-4b8d-40e5-ae07-fcd2533432ab",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "a3d772d1-3719-41e5-8b73-cca040d71698": {
+      "id": "a3d772d1-3719-41e5-8b73-cca040d71698",
+      "task_id": "8dd94190-4b8d-40e5-ae07-fcd2533432ab",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "a51eb1ca-7c6d-47d1-b599-72506ccbf951": {
+      "id": "a51eb1ca-7c6d-47d1-b599-72506ccbf951",
+      "task_id": "8dd94190-4b8d-40e5-ae07-fcd2533432ab",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "d60fed9e-cfdc-4008-9ec5-a87431f39554": {
+      "id": "d60fed9e-cfdc-4008-9ec5-a87431f39554",
+      "task_id": "8dd94190-4b8d-40e5-ae07-fcd2533432ab",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "d0134252-573c-4ad3-8b2c-fb1a252fa140": {
+      "id": "d0134252-573c-4ad3-8b2c-fb1a252fa140",
+      "task_id": "e40e7b68-5052-4198-b5ad-60ff6b59ed44",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "f9e9c07d-3387-4c2d-989f-89c6e03d9791": {
+      "id": "f9e9c07d-3387-4c2d-989f-89c6e03d9791",
+      "task_id": "e40e7b68-5052-4198-b5ad-60ff6b59ed44",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "5d9cc223-e20e-444f-b4a7-0b57f8c8fea7": {
+      "id": "5d9cc223-e20e-444f-b4a7-0b57f8c8fea7",
+      "task_id": "e40e7b68-5052-4198-b5ad-60ff6b59ed44",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "41427d5b-e14a-40c8-a44c-09c184374f93": {
+      "id": "41427d5b-e14a-40c8-a44c-09c184374f93",
+      "task_id": "e40e7b68-5052-4198-b5ad-60ff6b59ed44",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "099cbaf4-56df-4edc-a5a9-ab74061e4025": {
+      "id": "099cbaf4-56df-4edc-a5a9-ab74061e4025",
+      "task_id": "e40e7b68-5052-4198-b5ad-60ff6b59ed44",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "2576823a-8ae5-4557-a99f-09a15c1884c4": {
+      "id": "2576823a-8ae5-4557-a99f-09a15c1884c4",
+      "task_id": "e40e7b68-5052-4198-b5ad-60ff6b59ed44",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "d944a994-89d0-449a-8d41-42a29ea0a69a": {
+      "id": "d944a994-89d0-449a-8d41-42a29ea0a69a",
+      "task_id": "e40e7b68-5052-4198-b5ad-60ff6b59ed44",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "65f1a9e6-cc48-4e9e-a272-7e6111b66652": {
+      "id": "65f1a9e6-cc48-4e9e-a272-7e6111b66652",
+      "task_id": "e40e7b68-5052-4198-b5ad-60ff6b59ed44",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "218a5715-7f6e-462c-9d31-6bf968b99cba": {
+      "id": "218a5715-7f6e-462c-9d31-6bf968b99cba",
+      "task_id": "e40e7b68-5052-4198-b5ad-60ff6b59ed44",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "8a11bf27-c6d4-4fa6-a9a6-f90d7a9442c0": {
+      "id": "8a11bf27-c6d4-4fa6-a9a6-f90d7a9442c0",
+      "task_id": "e40e7b68-5052-4198-b5ad-60ff6b59ed44",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "0846ae3f-919c-4311-8673-25e39a2c29a6": {
+      "id": "0846ae3f-919c-4311-8673-25e39a2c29a6",
+      "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s",
+        "Wait completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "4f76e129-a54b-42e7-868d-aa7238e8bd03": {
+      "id": "4f76e129-a54b-42e7-868d-aa7238e8bd03",
+      "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "e92bb137-99a5-45c8-9b10-f25a2428fe8e": {
+      "id": "e92bb137-99a5-45c8-9b10-f25a2428fe8e",
+      "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Waiting 3s"
+      ],
+      "error": null
+    },
+    "f7798ac3-e0fe-41a7-ad2c-9586af9e90b3": {
+      "id": "f7798ac3-e0fe-41a7-ad2c-9586af9e90b3",
+      "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "09a0e49c-80a4-424a-bc59-26e9ec065b44": {
+      "id": "09a0e49c-80a4-424a-bc59-26e9ec065b44",
+      "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "71463225-2ea0-4624-936b-151dc30e2d63": {
+      "id": "71463225-2ea0-4624-936b-151dc30e2d63",
+      "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "5f7b0ac8-087c-4762-920b-6150296d7148": {
+      "id": "5f7b0ac8-087c-4762-920b-6150296d7148",
+      "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "783a445f-eb6a-4105-bc1c-29c026ef12e7": {
+      "id": "783a445f-eb6a-4105-bc1c-29c026ef12e7",
+      "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "0b685afa-e967-4caa-8e52-b183332d5f40": {
+      "id": "0b685afa-e967-4caa-8e52-b183332d5f40",
+      "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "d20c249a-2168-4474-8370-88548ff6d2c7": {
+      "id": "d20c249a-2168-4474-8370-88548ff6d2c7",
+      "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "69133657-1a12-4f5e-99e6-b49327d725cc": {
+      "id": "69133657-1a12-4f5e-99e6-b49327d725cc",
+      "task_id": "e2c048a7-a24d-4af2-a239-80125515768b",
+      "action_type": "LIKE",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b"
+      ],
+      "error": null
+    }
+  }
 }

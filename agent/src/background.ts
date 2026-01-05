@@ -63,6 +63,8 @@ class AgentConnection {
         ? `${config.wsUrl}&account_hash=${encodeURIComponent(config.accountHash)}`
         : `${config.wsUrl}?account_hash=${encodeURIComponent(config.accountHash)}`;
 
+      console.log('WS connecting to', url);
+
       this.ws = new WebSocket(url);
 
       this.ws.onopen = () => {
@@ -134,9 +136,19 @@ class AgentConnection {
         console.log('Authentication successful');
         this.setStatus('connected');
         break;
-      case 'command':
-        this.handleCommand(message as AgentCommand);
+      case 'command': {
+        // Python manager sends a batch in `commands`
+        const cmds = (message as any).commands as AgentCommand[] | undefined;
+        if (Array.isArray(cmds) && cmds.length) {
+          cmds.reduce((p, cmd) => p.then(() => this.handleCommand(cmd)), Promise.resolve())
+            .catch((err) => {
+              console.error('Command batch failed', err);
+            });
+        } else {
+          this.handleCommand(message as AgentCommand);
+        }
         break;
+      }
       case 'error':
         console.error('Server error:', message.message);
         this.setStatus('error', message.message);
