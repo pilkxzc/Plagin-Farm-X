@@ -34,6 +34,7 @@ interface AgentCommand {
 interface ExecutionContext {
   execution_id: string;
   tabId: number;
+  windowId?: number;
 }
 
 class AgentConnection {
@@ -184,11 +185,13 @@ class AgentConnection {
   private async openUrl(execution_id: string, url: string): Promise<void> {
     this.sendStatus(execution_id, 'running', 'Opening URL');
 
-    const tab = await chrome.tabs.create({ url, active: false });
+    // Open and focus the tab to keep user-visible ordering
+    const tab = await chrome.tabs.create({ url, active: true });
     
     this.activeExecutions.set(execution_id, {
       execution_id,
-      tabId: tab.id!
+      tabId: tab.id!,
+      windowId: tab.windowId
     });
 
     // Wait for page to load
@@ -205,7 +208,19 @@ class AgentConnection {
     this.sendStatus(execution_id, 'running', 'Page loaded');
   }
 
+  private async focusTab(execution_id: string): Promise<void> {
+    const context = this.activeExecutions.get(execution_id);
+    if (!context) return;
+    const tab = await chrome.tabs.get(context.tabId).catch(() => null);
+    if (!tab) return;
+    if (typeof tab.windowId === 'number') {
+      await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+    }
+    await chrome.tabs.update(context.tabId, { active: true }).catch(() => {});
+  }
+
   private async wait(execution_id: string, seconds: number): Promise<void> {
+    await this.focusTab(execution_id);
     this.sendStatus(execution_id, 'running', `Waiting ${seconds}s`);
     
     await new Promise(resolve => setTimeout(resolve, seconds * 1000));
@@ -219,17 +234,42 @@ class AgentConnection {
       throw new Error('Execution context not found');
     }
 
+    await this.focusTab(execution_id);
+
     this.sendStatus(execution_id, 'running', `Clicking ${selector}`);
 
     await chrome.scripting.executeScript({
       target: { tabId: context.tabId },
       func: (sel: string) => {
-        const element = document.querySelector(sel) as HTMLElement;
-        if (element) {
-          element.click();
-          return true;
+        const candidates: string[] = [sel];
+        const lower = sel.toLowerCase();
+        if (lower.includes('like')) {
+          candidates.push(
+            'button[aria-label*="like" i]',
+            '[data-testid*="like" i]',
+            '[data-testid="like" i]',
+            'svg[aria-label*="like" i]'
+          );
         }
-        return false;
+
+        let found: HTMLElement | null = null;
+        for (const c of candidates) {
+          const el = document.querySelector(c) as HTMLElement | null;
+          if (el) {
+            found = el;
+            break;
+          }
+        }
+
+        if (!found) return { ok: false, reason: 'not_found' };
+        try {
+          found.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          const evt = new MouseEvent('click', { bubbles: true, cancelable: true, view: window });
+          found.dispatchEvent(evt);
+          return { ok: true };
+        } catch (e) {
+          return { ok: false, reason: (e as Error).message };
+        }
       },
       args: [selector]
     });
