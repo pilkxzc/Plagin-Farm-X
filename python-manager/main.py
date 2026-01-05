@@ -285,9 +285,50 @@ async def agent_ws(ws: WebSocket):
                 pass
 
 
+@app.get("/api/agents")
+async def list_agents():
+    return list(state.agent_connections.keys())
+
+
+@app.delete("/api/accounts/{account_hash}")
+async def delete_account(account_hash: str):
+    async with state.lock:
+        if account_hash in state.accounts:
+            del state.accounts[account_hash]
+            return {"deleted": account_hash}
+    return {"error": "not found"}
+
+
+@app.patch("/api/accounts/{account_hash}/status")
+async def update_account_status(account_hash: str, body: dict):
+    async with state.lock:
+        acc = state.accounts.get(account_hash)
+        if acc:
+            acc.status = body.get("status", acc.status)
+            return acc
+    return {"error": "not found"}
+
+
+@app.delete("/api/tasks/{task_id}")
+async def delete_task(task_id: str):
+    async with state.lock:
+        if task_id in state.tasks:
+            del state.tasks[task_id]
+            # remove executions
+            to_del = [eid for eid, ex in state.executions.items() if ex.task_id == task_id]
+            for eid in to_del:
+                state.executions.pop(eid, None)
+                try:
+                    state.exec_queue.remove(eid)
+                except ValueError:
+                    pass
+            return {"deleted": task_id}
+    return {"error": "not found"}
+
+
 @app.get("/")
 async def root():
-    return {"status": "ok", "accounts": len(state.accounts), "tasks": len(state.tasks), "queue": len(state.exec_queue)}
+    return {"status": "ok", "accounts": len(state.accounts), "tasks": len(state.tasks), "queue": len(state.exec_queue), "agents_online": len(state.agent_connections)}
 
 
 class GuiApp:
@@ -334,10 +375,16 @@ class GuiApp:
 
         ttk.Button(acc_tab, text="Refresh Accounts", command=self.refresh_accounts).grid(row=3, column=0, sticky="w", pady=4)
 
+        acc_btn_frame = ttk.Frame(acc_tab)
+        acc_btn_frame.grid(row=4, column=0, columnspan=2, sticky="w", pady=2)
+        ttk.Button(acc_btn_frame, text="Delete Selected", command=self.delete_account).grid(row=0, column=0, padx=2)
+        ttk.Button(acc_btn_frame, text="Set Active", command=lambda: self.set_account_status("active")).grid(row=0, column=1, padx=2)
+        ttk.Button(acc_btn_frame, text="Set Banned", command=lambda: self.set_account_status("banned")).grid(row=0, column=2, padx=2)
+
         self.accounts_list = tk.Listbox(acc_tab, height=8) if tk else None
         if self.accounts_list:
-            self.accounts_list.grid(row=4, column=0, columnspan=2, sticky="nsew", pady=4)
-            acc_tab.rowconfigure(4, weight=1)
+            self.accounts_list.grid(row=5, column=0, columnspan=2, sticky="nsew", pady=4)
+            acc_tab.rowconfigure(5, weight=1)
 
         # Tasks tab
         task_tab = ttk.Frame(notebook, padding=10)
@@ -375,6 +422,28 @@ class GuiApp:
         if self.tasks_list:
             self.tasks_list.grid(row=row, column=0, columnspan=2, sticky="nsew", pady=4)
             task_tab.rowconfigure(row, weight=1)
+        row += 1
+        ttk.Button(task_tab, text="Delete Selected Task", command=self.delete_task).grid(row=row, column=0, sticky="w", pady=4)
+
+        # Executions tab
+        exec_tab = ttk.Frame(notebook, padding=10)
+        notebook.add(exec_tab, text="Executions")
+        ttk.Button(exec_tab, text="Refresh Executions", command=self.refresh_executions).grid(row=0, column=0, sticky="w", pady=4)
+        self.exec_list = tk.Listbox(exec_tab, height=12, width=100) if tk else None
+        if self.exec_list:
+            self.exec_list.grid(row=1, column=0, sticky="nsew", pady=4)
+            exec_tab.rowconfigure(1, weight=1)
+            exec_tab.columnconfigure(0, weight=1)
+
+        # Agents tab (connected)
+        agents_tab = ttk.Frame(notebook, padding=10)
+        notebook.add(agents_tab, text="Agents")
+        ttk.Button(agents_tab, text="Refresh Connected", command=self.refresh_agents).grid(row=0, column=0, sticky="w", pady=4)
+        self.agents_online_list = tk.Listbox(agents_tab, height=10) if tk else None
+        if self.agents_online_list:
+            self.agents_online_list.grid(row=1, column=0, sticky="nsew", pady=4)
+            agents_tab.rowconfigure(1, weight=1)
+            agents_tab.columnconfigure(0, weight=1)
 
         # Logs tab
         log_tab = ttk.Frame(notebook, padding=10)
@@ -448,6 +517,42 @@ class GuiApp:
         for acc in data:
             self.accounts_list.insert("end", f"{acc.get('nickname') or ''} {acc.get('account_hash')} ({acc.get('status','')})")
 
+    def _get_selected_account_hash(self) -> Optional[str]:
+        if not self.accounts_list:
+            return None
+        sel = self.accounts_list.curselection()
+        if not sel:
+            return None
+        line = self.accounts_list.get(sel[0])
+        parts = line.split()
+        if len(parts) >= 2:
+            return parts[1]  # hash is second token
+        return None
+
+    def delete_account(self) -> None:
+        h = self._get_selected_account_hash()
+        if not h:
+            messagebox.showwarning("Select", "Select account first")
+            return
+        def job():
+            resp = self._safe_request_sync("DELETE", f"/api/accounts/{h}")
+            if resp and resp.ok:
+                self._log(f"Deleted account {h}")
+                self.refresh_accounts()
+        self._run_bg(job)
+
+    def set_account_status(self, status: str) -> None:
+        h = self._get_selected_account_hash()
+        if not h:
+            messagebox.showwarning("Select", "Select account first")
+            return
+        def job():
+            resp = self._safe_request_sync("PATCH", f"/api/accounts/{h}/status", json={"status": status})
+            if resp and resp.ok:
+                self._log(f"Account {h} set to {status}")
+                self.refresh_accounts()
+        self._run_bg(job)
+
     def create_task(self) -> None:
         actions: List[dict] = []
         if self.view_count.get() > 0:
@@ -486,12 +591,75 @@ class GuiApp:
                 self.root.after(0, lambda: self._fill_tasks(data))
         self._run_bg(job)
 
+    def _get_selected_task_id(self) -> Optional[str]:
+        if not self.tasks_list:
+            return None
+        sel = self.tasks_list.curselection()
+        if not sel:
+            return None
+        line = self.tasks_list.get(sel[0])
+        return line.split("|")[0].strip()  # id[:6]
+
+    def delete_task(self) -> None:
+        tid = self._get_selected_task_id()
+        if not tid:
+            messagebox.showwarning("Select", "Select task first")
+            return
+        # tid is truncated; we need full id — fetch from server
+        def job():
+            resp = self._safe_request_sync("GET", "/api/tasks")
+            if not resp or not resp.ok:
+                return
+            tasks = resp.json()
+            full_id = next((t["id"] for t in tasks if t["id"].startswith(tid)), None)
+            if not full_id:
+                self._log(f"Task {tid} not found")
+                return
+            resp2 = self._safe_request_sync("DELETE", f"/api/tasks/{full_id}")
+            if resp2 and resp2.ok:
+                self._log(f"Deleted task {full_id}")
+                self.refresh_tasks()
+        self._run_bg(job)
+
     def _fill_tasks(self, data: List[dict]) -> None:
         if not self.tasks_list:
             return
         self.tasks_list.delete(0, "end")
         for task in data:
             self.tasks_list.insert("end", f"{task.get('id')[:6]} | {task.get('status')} | {task.get('url')}")
+
+    def refresh_executions(self) -> None:
+        def job():
+            resp = self._safe_request_sync("GET", "/api/executions")
+            if resp and resp.ok and self.exec_list:
+                data = resp.json()
+                self.root.after(0, lambda: self._fill_executions(data))
+        self._run_bg(job)
+
+    def _fill_executions(self, data: List[dict]) -> None:
+        if not self.exec_list:
+            return
+        self.exec_list.delete(0, "end")
+        for exe in data:
+            line = f"{exe.get('id')[:6]} | {exe.get('status')} | {exe.get('action_type')} | agent:{(exe.get('account_hash') or '-')[:8]}"
+            if exe.get('error'):
+                line += f" | ERR: {exe.get('error')}"
+            self.exec_list.insert("end", line)
+
+    def refresh_agents(self) -> None:
+        def job():
+            resp = self._safe_request_sync("GET", "/api/agents")
+            if resp and resp.ok and self.agents_online_list:
+                data = resp.json()
+                self.root.after(0, lambda: self._fill_agents_online(data))
+        self._run_bg(job)
+
+    def _fill_agents_online(self, data: List[str]) -> None:
+        if not self.agents_online_list:
+            return
+        self.agents_online_list.delete(0, "end")
+        for h in data:
+            self.agents_online_list.insert("end", h)
 
     def _schedule_status(self) -> None:
         self.root.after(1500, self._refresh_status)
@@ -502,7 +670,7 @@ class GuiApp:
             if resp and resp.ok:
                 data = resp.json()
                 self._set_status(
-                    f"status: ok | accounts {data.get('accounts')} | tasks {data.get('tasks')} | queue {data.get('queue')}"
+                    f"status: ok | accounts {data.get('accounts')} | tasks {data.get('tasks')} | queue {data.get('queue')} | agents {data.get('agents_online', 0)}"
                 )
             self._schedule_status()
 
