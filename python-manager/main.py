@@ -581,7 +581,20 @@ class GuiApp:
         self.root.after(0, lambda: self.status_label.set(text))
 
     def register_account(self) -> None:
-        payload = {"account_hash": self.account_hash.get(), "nickname": self.nickname.get()}
+        # If nickname is 64 hex chars, use as hash directly (skip nickname field in payload)
+        nick_val = self.nickname.get().strip()
+        hash_val = self.account_hash.get().strip()
+        
+        # Determine nickname to send
+        if len(nick_val) == 64:
+            try:
+                int(nick_val, 16)
+                # It's a raw hash, don't send nickname
+                payload = {"account_hash": hash_val, "nickname": None}
+            except ValueError:
+                payload = {"account_hash": hash_val, "nickname": nick_val}
+        else:
+            payload = {"account_hash": hash_val, "nickname": nick_val}
 
         def job():
             resp = self._safe_request_sync("POST", "/api/accounts", json=payload)
@@ -589,7 +602,10 @@ class GuiApp:
                 return
             if resp.ok:
                 self._set_status("status: account registered")
-                self._log(f"Account registered: {payload['account_hash']}")
+                self._log(f"Account registered: {payload['account_hash'][:16]}...")
+                # Auto-refresh lists
+                self.refresh_accounts()
+                self._refresh_task_accounts()
             else:
                 self._set_status(f"status: account error {resp.status_code}")
                 self._log(f"Account error: {resp.text}")
@@ -794,7 +810,15 @@ class GuiApp:
             self.agents_online_list.insert("end", h)
 
     def _schedule_status(self) -> None:
+        # Auto-refresh accounts at startup
+        self.root.after(500, self._initial_refresh)
         self.root.after(1500, self._refresh_status)
+
+    def _initial_refresh(self) -> None:
+        """Load accounts and task accounts on startup."""
+        self.refresh_accounts()
+        self._refresh_task_accounts()
+        self.refresh_tasks()
 
     def _refresh_status(self) -> None:
         def job():
