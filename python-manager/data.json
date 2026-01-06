@@ -86,7 +86,7 @@
     },
     "6b8c90031abaee4f7b76386d69830ec58c3f34f0256c42cd53aa9a5ffd90c72e": {
       "account_hash": "6b8c90031abaee4f7b76386d69830ec58c3f34f0256c42cd53aa9a5ffd90c72e",
-      "nickname": "@Lenovo",
+      "nickname": "@saske81749",
       "status": "active",
       "adspower_profile_id": "kyowi3o",
       "profile_number": 16
@@ -244,6 +244,13 @@
       "status": "active",
       "adspower_profile_id": "kyowi4o",
       "profile_number": 43
+    },
+    "63780daf828ca097e4170d30b3c302685ecc11851c183eb935f7914318af6118": {
+      "account_hash": "63780daf828ca097e4170d30b3c302685ecc11851c183eb935f7914318af6118",
+      "nickname": "@saske81749",
+      "status": "active",
+      "adspower_profile_id": null,
+      "profile_number": null
     }
   },
   "tasks": {},

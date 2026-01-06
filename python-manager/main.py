@@ -344,13 +344,14 @@ async def create_account(payload: CreateAccountRequest):
             # Update profile_number if provided and existing is empty
             if payload.profile_number and not existing.profile_number:
                 existing.profile_number = payload.profile_number
-            # Update status if provided (but don't overwrite disabled with active)
+            # Update status if provided
             if payload.status:
-                # Don't let extension reset disabled to active
-                if not (existing.status == "disabled" and payload.status == "active"):
+                # Allow setting to disabled from any state
+                # But don't let extension reset disabled to active
+                if payload.status == "disabled" or existing.status != "disabled":
                     existing.status = payload.status
             state._save()
-            logger.info(f"Updated account {payload.account_hash[:8]}: nick={existing.nickname}, pid={existing.adspower_profile_id}, num={existing.profile_number}")
+            logger.info(f"Updated account {payload.account_hash[:8]}: nick={existing.nickname}, pid={existing.adspower_profile_id}, num={existing.profile_number}, status={existing.status}")
             return existing
         acc = Account(
             account_hash=payload.account_hash,
@@ -361,7 +362,7 @@ async def create_account(payload: CreateAccountRequest):
         )
         state.accounts[payload.account_hash] = acc
         state._save()
-        logger.info(f"Created account {payload.account_hash[:8]}: nick={acc.nickname}, pid={acc.adspower_profile_id}, num={acc.profile_number}")
+        logger.info(f"Created account {payload.account_hash[:8]}: nick={acc.nickname}, pid={acc.adspower_profile_id}, num={acc.profile_number}, status={acc.status}")
         return acc
 
 
@@ -1116,7 +1117,13 @@ class GuiApp:
             return
         self.accounts_list.delete(0, "end")
         for acc in data:
-            self.accounts_list.insert("end", f"{acc.get('nickname') or ''} {acc.get('account_hash')} ({acc.get('status','')})")
+            status = acc.get('status', '')
+            text = f"{acc.get('nickname') or ''} {acc.get('account_hash')} ({status})"
+            self.accounts_list.insert("end", text)
+            # Color disabled/banned accounts red
+            if status in ("disabled", "banned"):
+                idx = self.accounts_list.size() - 1
+                self.accounts_list.itemconfig(idx, fg="red")
 
     def _refresh_task_accounts(self) -> None:
         """Refresh account list in Tasks tab for task assignment."""
@@ -1136,6 +1143,10 @@ class GuiApp:
             h = acc.get("account_hash", "")[:8]
             status = acc.get("status", "")
             self.task_accounts_list.insert("end", f"{nick} | {h} | {status}")
+            # Color disabled/banned accounts red
+            if status in ("disabled", "banned"):
+                idx = self.task_accounts_list.size() - 1
+                self.task_accounts_list.itemconfig(idx, fg="red")
 
     def _get_selected_account_hash(self) -> Optional[str]:
         if not self.accounts_list:
@@ -1444,9 +1455,9 @@ class GuiApp:
             self.agents_online_list.insert("end", h)
 
     def _schedule_status(self) -> None:
-        # Auto-refresh accounts at startup
+        # Initial refresh on startup only (no periodic refresh)
         self.root.after(500, self._initial_refresh)
-        self.root.after(1500, self._refresh_status)
+        self.root.after(1500, self._refresh_status_once)
 
     def _initial_refresh(self) -> None:
         """Load accounts and task accounts on startup."""
@@ -1455,7 +1466,8 @@ class GuiApp:
         self.refresh_agents()
         self.refresh_tasks()
 
-    def _refresh_status(self) -> None:
+    def _refresh_status_once(self) -> None:
+        """Refresh status bar once (no auto-repeat)."""
         def job():
             resp = self._safe_request_sync("GET", "/")
             if resp and resp.ok:
@@ -1463,8 +1475,6 @@ class GuiApp:
                 self._set_status(
                     f"status: ok | accounts {data.get('accounts')} | tasks {data.get('tasks')} | queue {data.get('queue')} | agents {data.get('agents_online', 0)}"
                 )
-            self._schedule_status()
-
         self._run_bg(job)
 
     def list_adspower_profiles(self) -> None:
@@ -1555,8 +1565,8 @@ class GuiApp:
                         skipped.append({"user_id": user_id, "name": name, "reason": "disabled"})
                         continue
                     
-                    # Skip already synced profiles (active ones)
-                    if user_id in already_synced_ids:
+                    # Skip already synced ACTIVE profiles (not disabled ones - they should be rescanned in Sync All mode)
+                    if user_id in already_synced_ids and user_id not in disabled_profile_ids:
                         self._log(f"  ⏭ [{idx}/{total}] Skipping (already synced): {name}")
                         skipped.append({"user_id": user_id, "name": name, "reason": "already_synced"})
                         continue
@@ -1632,14 +1642,19 @@ class GuiApp:
                     # Check if account is suspended/locked
                     if nickname == "__SUSPENDED__":
                         self._log(f"  🚫 Account SUSPENDED/LOCKED - marking as disabled")
-                        account_hash = hashlib.sha256(name.lower().encode()).hexdigest()
+                        # Use user_id for hash (name might be empty)
+                        account_hash = hashlib.sha256(user_id.lower().encode()).hexdigest()
                         profile_number = prof.get("serial_number")
                         # Register as disabled account
-                        resp_create = self._safe_request_sync("POST", "/api/accounts", 
-                            json={"account_hash": account_hash, "nickname": name, 
+                        display_name = name if name else user_id
+                        payload = {"account_hash": account_hash, "nickname": display_name, 
                                   "adspower_profile_id": user_id, "profile_number": profile_number,
-                                  "status": "disabled"})
-                        self._log(f"  ⛔ Registered as DISABLED: {name} | №{profile_number}")
+                                  "status": "disabled"}
+                        resp_create = self._safe_request_sync("POST", "/api/accounts", json=payload)
+                        if resp_create and resp_create.ok:
+                            self._log(f"  ⛔ Registered as DISABLED: {display_name} | №{profile_number} | hash={account_hash[:8]}")
+                        else:
+                            self._log(f"  ❌ FAILED to register disabled account: {display_name} | resp={resp_create}")
                         ads_client.stop_profile(user_id)
                         import time
                         time.sleep(1)
@@ -1651,14 +1666,19 @@ class GuiApp:
                     
                     if not nickname:
                         self._log(f"  🚫 Could not extract nickname - marking as disabled")
-                        account_hash = hashlib.sha256(name.lower().encode()).hexdigest()
+                        # Use user_id for hash (name might be empty)
+                        account_hash = hashlib.sha256(user_id.lower().encode()).hexdigest()
                         profile_number = prof.get("serial_number")
                         # Register as disabled (no nickname = problem with account)
-                        resp_create = self._safe_request_sync("POST", "/api/accounts", 
-                            json={"account_hash": account_hash, "nickname": name, 
+                        display_name = name if name else user_id
+                        payload = {"account_hash": account_hash, "nickname": display_name, 
                                   "adspower_profile_id": user_id, "profile_number": profile_number,
-                                  "status": "disabled"})
-                        self._log(f"  ⛔ Registered as DISABLED: {name} | №{profile_number}")
+                                  "status": "disabled"}
+                        resp_create = self._safe_request_sync("POST", "/api/accounts", json=payload)
+                        if resp_create and resp_create.ok:
+                            self._log(f"  ⛔ Registered as DISABLED: {display_name} | №{profile_number} | hash={account_hash[:8]}")
+                        else:
+                            self._log(f"  ❌ FAILED to register disabled account: {display_name} | resp={resp_create}")
                         ads_client.stop_profile(user_id)
                         import time
                         time.sleep(1)
