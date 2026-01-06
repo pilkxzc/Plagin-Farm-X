@@ -241,11 +241,347 @@ state = State()
 # Global GUI app reference for logging
 _gui_app = None
 
+# Active browsers tracker
+active_browsers: Dict[str, str] = {}  # account_hash -> adspower_profile_id
+
 
 # Helpers
 def compute_hash(nickname: str) -> str:
     normalized = nickname.strip().lower()
     return hashlib.sha256(normalized.encode('utf-8')).hexdigest()
+
+
+def get_today_date() -> str:
+    """Get today's date as ISO string (for daily limit tracking)"""
+    from datetime import date
+    return date.today().isoformat()
+
+
+def get_available_accounts(link: str, count: int, mode: str = "random") -> List[Account]:
+    """
+    Get available accounts for executing actions on a link.
+    Filters out:
+    - Disabled/banned accounts
+    - Accounts that already processed this link (if one_account_one_link)
+    - Accounts over daily limit
+    """
+    settings = state.execution_settings
+    today = get_today_date()
+    
+    available = []
+    for acc in state.accounts.values():
+        # Skip disabled/banned
+        if acc.status not in ("active",):
+            continue
+        
+        # Skip if no AdsPower profile
+        if not acc.adspower_profile_id:
+            continue
+        
+        # Check one_account_one_link
+        if settings.one_account_one_link and link in acc.executed_links:
+            continue
+        
+        # Check daily limit
+        if acc.last_used and acc.last_used.startswith(today):
+            if acc.today_uses >= settings.max_daily_uses_per_account:
+                continue
+        else:
+            # Reset daily counter if new day
+            acc.today_uses = 0
+        
+        available.append(acc)
+    
+    if not available:
+        return []
+    
+    # Apply selection mode
+    if mode == "all":
+        return available[:count] if count else available
+    elif mode == "sequential":
+        return available[:count]
+    else:  # random
+        import random
+        return random.sample(available, min(count, len(available)))
+
+
+async def execute_link_actions(execution_id: str) -> None:
+    """
+    Execute actions on a link using AdsPower profiles.
+    This runs in the background and updates state as it progresses.
+    """
+    import time
+    import random
+    from datetime import datetime
+    
+    async with state.lock:
+        execution = state.link_executions.get(execution_id)
+        if not execution:
+            return
+        
+        execution.status = "running"
+        execution.started_at = datetime.now().isoformat()
+        execution.logs.append(f"Started execution for {execution.link}")
+        state._save()
+    
+    await broadcast_log(f"🚀 Starting execution: {execution.link}")
+    
+    try:
+        # Get available accounts
+        accounts = get_available_accounts(
+            execution.link, 
+            execution.accounts_count, 
+            execution.accounts_mode
+        )
+        
+        if not accounts:
+            async with state.lock:
+                execution.status = "failed"
+                execution.error = "No available accounts"
+                execution.completed_at = datetime.now().isoformat()
+                state._save()
+            await broadcast_log(f"❌ No available accounts for {execution.link}")
+            return
+        
+        await broadcast_log(f"📋 Found {len(accounts)} accounts for execution")
+        
+        settings = state.execution_settings
+        today = get_today_date()
+        
+        for idx, acc in enumerate(accounts, 1):
+            if not ads_client:
+                await broadcast_log("❌ AdsPower not configured")
+                break
+            
+            async with state.lock:
+                execution.current_account = acc.account_hash
+                execution.logs.append(f"Processing account {idx}/{len(accounts)}: {acc.nickname}")
+                state._save()
+            
+            await broadcast_log(f"▶ [{idx}/{len(accounts)}] {acc.nickname} ({acc.adspower_profile_id})")
+            
+            # Check concurrent browser limit
+            while len(active_browsers) >= settings.max_concurrent_browsers:
+                await asyncio.sleep(2)
+                await broadcast_log(f"⏳ Waiting for browser slot ({len(active_browsers)}/{settings.max_concurrent_browsers})")
+            
+            try:
+                # Start browser
+                await broadcast_log(f"  🌐 Opening browser...")
+                
+                start_result = None
+                if extension_path:
+                    try:
+                        paths = [p.strip() for p in extension_path.replace(',', ';').split(';') if p.strip() and os.path.isdir(p.strip())]
+                        if paths:
+                            ext_arg = ",".join(paths)
+                            launch_args = [f"--load-extension={ext_arg}"]
+                            start_result = ads_client.start_profile_v2(acc.adspower_profile_id, launch_args=launch_args, open_tabs=1, visible=True)
+                    except:
+                        pass
+                
+                if not start_result:
+                    start_result = ads_client.start_profile(acc.adspower_profile_id, open_tabs=1, visible=True)
+                
+                if not start_result:
+                    await broadcast_log(f"  ❌ Failed to start browser")
+                    async with state.lock:
+                        execution.failed_accounts.append(acc.account_hash)
+                        state._save()
+                    continue
+                
+                active_browsers[acc.account_hash] = acc.adspower_profile_id
+                
+                # Wait for browser to be ready
+                await asyncio.sleep(3)
+                
+                # Open the link
+                await broadcast_log(f"  📂 Opening link: {execution.link}")
+                
+                # Use Selenium to navigate and perform actions
+                # AdsPower returns: {"ws": {"puppeteer": "...", "selenium": "127.0.0.1:port"}, "webdriver": "path"}
+                debug_port = start_result.get("debug_port") if isinstance(start_result, dict) else None
+                ws_data = start_result.get("ws", {}) if isinstance(start_result, dict) else {}
+                selenium_address = ws_data.get("selenium") if isinstance(ws_data, dict) else None
+                
+                # Fallback to debug_port if no selenium address
+                if not selenium_address and debug_port:
+                    selenium_address = f"127.0.0.1:{debug_port}"
+                
+                if selenium_address:
+                    from selenium import webdriver
+                    from selenium.webdriver.chrome.options import Options
+                    from selenium.webdriver.common.by import By
+                    from selenium.webdriver.support.ui import WebDriverWait
+                    from selenium.webdriver.support import expected_conditions as EC
+                    
+                    try:
+                        # Clean up the address - remove any protocol prefix
+                        clean_address = selenium_address.replace("http://", "").replace("https://", "").replace("ws://", "")
+                        await broadcast_log(f"  🔗 Connecting to browser at {clean_address}")
+                        
+                        options = Options()
+                        options.add_experimental_option("debuggerAddress", clean_address)
+                        driver = webdriver.Chrome(options=options)
+                        
+                        # Navigate to link
+                        driver.get(execution.link)
+                        await asyncio.sleep(3)
+                        
+                        # Perform actions
+                        for action in execution.actions:
+                            action_lower = action.lower()
+                            try:
+                                if action_lower == "view":
+                                    await broadcast_log(f"  👁 Viewing...")
+                                    await asyncio.sleep(random.randint(settings.delay_between_actions_min, settings.delay_between_actions_max))
+                                    
+                                elif action_lower == "like":
+                                    await broadcast_log(f"  ❤️ Liking...")
+                                    try:
+                                        like_btn = WebDriverWait(driver, 5).until(
+                                            EC.element_to_be_clickable((By.CSS_SELECTOR, '[data-testid="like"]'))
+                                        )
+                                        like_btn.click()
+                                        await asyncio.sleep(1)
+                                    except Exception as e:
+                                        await broadcast_log(f"    ⚠ Like failed: {e}")
+                                    
+                                elif action_lower == "retweet":
+                                    await broadcast_log(f"  🔄 Retweeting...")
+                                    try:
+                                        rt_btn = WebDriverWait(driver, 5).until(
+                                            EC.element_to_be_clickable((By.CSS_SELECTOR, '[data-testid="retweet"]'))
+                                        )
+                                        rt_btn.click()
+                                        await asyncio.sleep(0.5)
+                                        # Confirm retweet
+                                        confirm = WebDriverWait(driver, 3).until(
+                                            EC.element_to_be_clickable((By.CSS_SELECTOR, '[data-testid="retweetConfirm"]'))
+                                        )
+                                        confirm.click()
+                                        await asyncio.sleep(1)
+                                    except Exception as e:
+                                        await broadcast_log(f"    ⚠ Retweet failed: {e}")
+                                    
+                                elif action_lower == "follow":
+                                    await broadcast_log(f"  ➕ Following...")
+                                    try:
+                                        # Find follow button - multiple possible selectors
+                                        follow_btn = None
+                                        for selector in ['[data-testid*="follow"]', '[role="button"][data-testid*="follow"]']:
+                                            try:
+                                                follow_btn = WebDriverWait(driver, 3).until(
+                                                    EC.element_to_be_clickable((By.CSS_SELECTOR, selector))
+                                                )
+                                                break
+                                            except:
+                                                continue
+                                        if follow_btn:
+                                            follow_btn.click()
+                                            await asyncio.sleep(1)
+                                    except Exception as e:
+                                        await broadcast_log(f"    ⚠ Follow failed: {e}")
+                                
+                                await asyncio.sleep(random.randint(settings.delay_between_actions_min, settings.delay_between_actions_max))
+                                
+                            except Exception as e:
+                                await broadcast_log(f"    ❌ Action {action} error: {e}")
+                        
+                        driver.quit()
+                        
+                    except Exception as e:
+                        await broadcast_log(f"  ❌ Selenium error: {e}")
+                else:
+                    await broadcast_log(f"  ⚠ No selenium address found, waiting for plugin...")
+                    # Wait for plugin to connect and do actions
+                    await asyncio.sleep(10)
+                
+                # Update account stats
+                async with state.lock:
+                    acc.last_used = datetime.now().isoformat()
+                    acc.today_uses += 1
+                    acc.total_uses += 1
+                    # Track executed link
+                    if execution.link not in acc.executed_links:
+                        acc.executed_links.append(execution.link)
+                        # Keep only last 100 links
+                        if len(acc.executed_links) > 100:
+                            acc.executed_links = acc.executed_links[-100:]
+                    
+                    execution.executed_accounts.append(acc.account_hash)
+                    state._save()
+                
+                await broadcast_log(f"  ✅ Completed")
+                
+            except Exception as e:
+                await broadcast_log(f"  ❌ Error: {e}")
+                async with state.lock:
+                    execution.failed_accounts.append(acc.account_hash)
+                    state._save()
+            
+            finally:
+                # Close browser if setting enabled
+                if settings.close_browser_after_action:
+                    try:
+                        if acc.adspower_profile_id:
+                            ads_client.stop_profile(acc.adspower_profile_id)
+                        active_browsers.pop(acc.account_hash, None)
+                        await broadcast_log(f"  ◀ Browser closed")
+                    except:
+                        pass
+                
+                # Delay between accounts
+                if idx < len(accounts):
+                    delay = random.randint(settings.delay_between_accounts_min, settings.delay_between_accounts_max)
+                    await broadcast_log(f"  ⏳ Waiting {delay}s before next account...")
+                    await asyncio.sleep(delay)
+        
+        # Mark as completed
+        async with state.lock:
+            execution.status = "completed"
+            execution.current_account = None
+            execution.completed_at = datetime.now().isoformat()
+            execution.logs.append(f"Completed: {len(execution.executed_accounts)} success, {len(execution.failed_accounts)} failed")
+            state._save()
+        
+        await broadcast_log(f"✅ Execution completed: {len(execution.executed_accounts)} success, {len(execution.failed_accounts)} failed")
+        
+    except Exception as e:
+        async with state.lock:
+            execution.status = "failed"
+            execution.error = str(e)
+            execution.completed_at = datetime.now().isoformat()
+            state._save()
+        await broadcast_log(f"❌ Execution failed: {e}")
+
+
+async def link_execution_dispatcher() -> None:
+    """Background task to process link execution queue"""
+    while True:
+        await asyncio.sleep(1)
+        
+        async with state.lock:
+            if not state.execution_queue:
+                continue
+            
+            execution_id = state.execution_queue[0]
+            execution = state.link_executions.get(execution_id)
+            
+            if not execution or execution.status not in ("pending",):
+                state.execution_queue.popleft()
+                continue
+            
+            # Don't process if max concurrent reached
+            running_count = sum(1 for e in state.link_executions.values() if e.status == "running")
+            if running_count >= state.execution_settings.max_concurrent_browsers:
+                continue
+            
+            # Start execution
+            state.execution_queue.popleft()
+        
+        # Run execution (non-blocking)
+        asyncio.create_task(execute_link_actions(execution_id))
 
 
 async def build_commands(execution_id: str, url: str, action: TaskAction) -> List[Dict[str, Any]]:
@@ -403,12 +739,15 @@ async def dispatcher() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     dispatcher_task = asyncio.create_task(dispatcher())
+    link_dispatcher_task = asyncio.create_task(link_execution_dispatcher())
     try:
         yield
     finally:
         dispatcher_task.cancel()
+        link_dispatcher_task.cancel()
         with suppress(asyncio.CancelledError):
             await dispatcher_task
+            await link_dispatcher_task
 
 
 app.router.lifespan_context = lifespan
@@ -904,6 +1243,143 @@ async def root():
     return {"status": "ok", "accounts": len(state.accounts), "tasks": len(state.tasks), "queue": len(state.exec_queue), "agents_online": len(state.agent_connections)}
 
 
+# ==================== NEW EXECUTION SYSTEM API ====================
+
+class CreateLinkExecutionRequest(BaseModel):
+    link: str
+    actions: List[str]  # ["view", "like", "follow", "retweet", "comment"]
+    accounts_count: int = 5
+    accounts_mode: str = "random"  # "random" | "sequential" | "all"
+    delay_min: int = 5
+    delay_max: int = 30
+    source: str = "manual"
+    source_chat_id: Optional[int] = None
+    preset_id: Optional[str] = None
+
+
+@app.post("/api/link-executions")
+async def create_link_execution(payload: CreateLinkExecutionRequest):
+    """Create a new link execution task"""
+    from datetime import datetime
+    
+    exec_id = str(uuid.uuid4())[:12]
+    execution = LinkExecution(
+        id=exec_id,
+        link=payload.link,
+        actions=payload.actions,
+        source=payload.source,
+        source_chat_id=payload.source_chat_id,
+        preset_id=payload.preset_id,
+        accounts_count=payload.accounts_count,
+        accounts_mode=payload.accounts_mode,
+        delay_min=payload.delay_min,
+        delay_max=payload.delay_max,
+        status="pending",
+        created_at=datetime.now().isoformat()
+    )
+    
+    async with state.lock:
+        state.link_executions[exec_id] = execution
+        state.execution_queue.append(exec_id)
+        state._save()
+    
+    logger.info(f"Created link execution {exec_id}: {payload.link} with actions {payload.actions}")
+    return execution
+
+
+@app.get("/api/link-executions")
+async def list_link_executions():
+    """List all link executions"""
+    return list(state.link_executions.values())
+
+
+@app.get("/api/link-executions/{exec_id}")
+async def get_link_execution(exec_id: str):
+    """Get a specific link execution"""
+    if exec_id in state.link_executions:
+        return state.link_executions[exec_id]
+    return {"error": "not found"}
+
+
+@app.delete("/api/link-executions/{exec_id}")
+async def delete_link_execution(exec_id: str):
+    """Delete a link execution"""
+    async with state.lock:
+        if exec_id in state.link_executions:
+            del state.link_executions[exec_id]
+            try:
+                state.execution_queue.remove(exec_id)
+            except ValueError:
+                pass
+            state._save()
+            return {"deleted": exec_id}
+    return {"error": "not found"}
+
+
+@app.get("/api/execution-settings")
+async def get_execution_settings():
+    """Get execution settings"""
+    return state.execution_settings
+
+
+@app.put("/api/execution-settings")
+async def update_execution_settings(settings: ExecutionSettings):
+    """Update execution settings"""
+    async with state.lock:
+        state.execution_settings = settings
+        state._save()
+    return settings
+
+
+@app.get("/api/available-accounts")
+async def get_available_accounts_api(link: str = "", count: int = 10, mode: str = "random"):
+    """Get available accounts for a link"""
+    accounts = get_available_accounts(link, count, mode)
+    return [acc.model_dump() for acc in accounts]
+
+
+# Telegram data persistence endpoints
+@app.post("/api/telegram/save-message")
+async def save_telegram_message(message: dict):
+    """Save a Telegram message to history"""
+    async with state.lock:
+        state.telegram_messages.append(message)
+        # Keep last 1000
+        if len(state.telegram_messages) > 1000:
+            state.telegram_messages = state.telegram_messages[-1000:]
+        state._save()
+    return {"saved": True}
+
+
+@app.post("/api/telegram/save-chat")
+async def save_telegram_chat(chat: dict):
+    """Save/update a Telegram chat"""
+    chat_id = chat.get("chat_id")
+    if chat_id:
+        async with state.lock:
+            state.telegram_chats[int(chat_id)] = chat
+            state._save()
+    return {"saved": True}
+
+
+@app.get("/api/telegram/messages")
+async def get_telegram_messages(chat_id: Optional[int] = None, limit: int = 100):
+    """Get saved Telegram messages"""
+    messages = state.telegram_messages
+    if chat_id:
+        messages = [m for m in messages if m.get("chat_id") == chat_id]
+    return messages[-limit:]
+
+
+@app.get("/api/telegram/chats")
+async def get_telegram_chats():
+    """Get saved Telegram chats"""
+    return list(state.telegram_chats.values())
+
+
+# ==================== END NEW EXECUTION SYSTEM API ====================
+
+
 # Custom logging handler for GUI console
 class GuiLoggingHandler(logging.Handler):
     """Send logs to GUI console"""
@@ -1061,14 +1537,20 @@ class GuiApp:
             log_tab,
             height=18,
             width=90,
-            state="disabled",
             bg="#0b0b0b",
             fg="#00ff66",
             insertbackground="#00ff66",
-            font=("Courier New", 9)
+            font=("Courier New", 9),
+            cursor="arrow"
         ) if tk else None
         if self.log_box:
             self.log_box.grid(row=0, column=0, sticky="nsew")
+            # Allow copy but prevent editing
+            self.log_box.bind("<Key>", lambda e: "break" if e.keysym not in ("c", "C", "Control_L", "Control_R") and not (e.state & 4) else None)
+            # Add scrollbar
+            log_scroll = ttk.Scrollbar(log_tab, command=self.log_box.yview)
+            log_scroll.grid(row=0, column=1, sticky="ns")
+            self.log_box.config(yscrollcommand=log_scroll.set)
             log_tab.rowconfigure(0, weight=1)
             log_tab.columnconfigure(0, weight=1)
 
@@ -1083,10 +1565,12 @@ class GuiApp:
             fg="#00ff66",
             insertbackground="#00ff66",
             font=("Courier New", 9),
-            state="disabled"
+            cursor="arrow"
         ) if tk else None
         if self.console_text:
             self.console_text.grid(row=0, column=0, sticky="nsew")
+            # Allow copy (Ctrl+C) but prevent editing
+            self.console_text.bind("<Key>", lambda e: "break" if e.keysym not in ("c", "C", "Control_L", "Control_R") and not (e.state & 4) else None)
             console_tab.rowconfigure(0, weight=1)
             console_tab.columnconfigure(0, weight=1)
 
@@ -1124,12 +1608,21 @@ class GuiApp:
 
         # Presets tab
         self._build_presets_tab(notebook)
+        
+        # Link Executions tab
+        self._build_executions_tab(notebook)
+        
+        # Settings tab
+        self._build_settings_tab(notebook)
 
         # Status line
         status_frame = ttk.Frame(self.root, padding=6)
         status_frame.grid(row=1, column=0, sticky="we")
         ttk.Label(status_frame, textvariable=self.status_label).grid(row=0, column=0, sticky="w")
         self.root.rowconfigure(1, weight=0)
+        
+        # Add context menus for copy (done after all widgets created)
+        self._setup_copy_menus()
 
     def _update_hash(self) -> None:
         """If nickname looks like SHA-256 hash (64 hex), use as-is. Otherwise compute."""
@@ -1144,14 +1637,41 @@ class GuiApp:
                 pass
         self.account_hash.set(compute_hash(val))
 
+    def _add_copy_menu(self, widget) -> None:
+        """Add right-click context menu with Copy option to a text widget"""
+        menu = tk.Menu(widget, tearoff=0)
+        menu.add_command(label="Copy", command=lambda: self._copy_selection(widget))
+        menu.add_command(label="Select All", command=lambda: widget.tag_add("sel", "1.0", "end"))
+        menu.add_separator()
+        menu.add_command(label="Clear", command=lambda: self._clear_text_widget(widget))
+        
+        def show_menu(event):
+            try:
+                menu.tk_popup(event.x_root, event.y_root)
+            finally:
+                menu.grab_release()
+        
+        widget.bind("<Button-3>", show_menu)
+    
+    def _copy_selection(self, widget) -> None:
+        """Copy selected text from widget to clipboard"""
+        try:
+            selected = widget.get("sel.first", "sel.last")
+            self.root.clipboard_clear()
+            self.root.clipboard_append(selected)
+        except tk.TclError:
+            pass  # No selection
+    
+    def _clear_text_widget(self, widget) -> None:
+        """Clear text widget content"""
+        widget.delete("1.0", "end")
+
     def _log(self, msg: str) -> None:
         if not self.log_box:
             return
         def _append():
-            self.log_box.configure(state="normal")
             self.log_box.insert("end", msg + "\n")
             self.log_box.see("end")
-            self.log_box.configure(state="disabled")
 
         # Ensure thread-safe UI updates
         self.root.after(0, _append)
@@ -2115,6 +2635,301 @@ class GuiApp:
         self.action_presets: Dict[str, dict] = {}
         self._load_presets()
     
+    def _build_executions_tab(self, notebook) -> None:
+        """Build Link Executions tab to monitor and manage executions"""
+        exec_tab = ttk.Frame(notebook, padding=10)
+        notebook.add(exec_tab, text="🚀 Executions")
+        
+        # Header with refresh button
+        header_frame = ttk.Frame(exec_tab)
+        header_frame.pack(fill="x", pady=5)
+        
+        ttk.Label(header_frame, text="Link Executions", font=("", 12, "bold")).pack(side="left")
+        ttk.Button(header_frame, text="🔄 Refresh", command=self._refresh_executions).pack(side="right", padx=5)
+        ttk.Button(header_frame, text="🗑 Clear Completed", command=self._clear_completed_executions).pack(side="right", padx=5)
+        
+        # Executions list with scrollbar
+        list_frame = ttk.Frame(exec_tab)
+        list_frame.pack(fill="both", expand=True, pady=5)
+        
+        scroll = ttk.Scrollbar(list_frame)
+        scroll.pack(side="right", fill="y")
+        
+        self.link_executions_list = tk.Listbox(
+            list_frame, height=15, width=120,
+            bg="#1e1e1e", fg="#ffffff", selectbackground="#0078d4",
+            font=("Consolas", 9),
+            yscrollcommand=scroll.set
+        )
+        self.link_executions_list.pack(fill="both", expand=True)
+        scroll.config(command=self.link_executions_list.yview)
+        
+        self.link_executions_list.bind("<<ListboxSelect>>", self._on_execution_select)
+        
+        # Execution details panel
+        details_frame = ttk.LabelFrame(exec_tab, text="Execution Details", padding=10)
+        details_frame.pack(fill="x", pady=5)
+        
+        # Left side - Info
+        info_frame = ttk.Frame(details_frame)
+        info_frame.pack(side="left", fill="both", expand=True)
+        
+        self.exec_detail_link = tk.StringVar(value="")
+        self.exec_detail_status = tk.StringVar(value="")
+        self.exec_detail_progress = tk.StringVar(value="")
+        
+        ttk.Label(info_frame, text="Link:").grid(row=0, column=0, sticky="w", pady=2)
+        ttk.Entry(info_frame, textvariable=self.exec_detail_link, width=60, state="readonly").grid(row=0, column=1, sticky="we", pady=2)
+        
+        ttk.Label(info_frame, text="Status:").grid(row=1, column=0, sticky="w", pady=2)
+        ttk.Label(info_frame, textvariable=self.exec_detail_status, font=("", 10, "bold")).grid(row=1, column=1, sticky="w", pady=2)
+        
+        ttk.Label(info_frame, text="Progress:").grid(row=2, column=0, sticky="w", pady=2)
+        ttk.Label(info_frame, textvariable=self.exec_detail_progress).grid(row=2, column=1, sticky="w", pady=2)
+        
+        # Right side - Actions
+        action_frame = ttk.Frame(details_frame)
+        action_frame.pack(side="right", padx=10)
+        
+        ttk.Button(action_frame, text="❌ Cancel", command=self._cancel_execution).pack(pady=2)
+        ttk.Button(action_frame, text="🗑 Delete", command=self._delete_execution).pack(pady=2)
+        
+        # Store selected execution ID
+        self.selected_execution_id = None
+    
+    def _build_settings_tab(self, notebook) -> None:
+        """Build Settings tab for execution configuration"""
+        settings_tab = ttk.Frame(notebook, padding=10)
+        notebook.add(settings_tab, text="⚙️ Settings")
+        
+        # Execution Settings
+        exec_frame = ttk.LabelFrame(settings_tab, text="Execution Settings", padding=10)
+        exec_frame.pack(fill="x", pady=5)
+        
+        row = 0
+        ttk.Label(exec_frame, text="Max daily uses per account:").grid(row=row, column=0, sticky="w", pady=3)
+        self.setting_max_daily = tk.IntVar(value=10)
+        ttk.Spinbox(exec_frame, from_=1, to=100, textvariable=self.setting_max_daily, width=10).grid(row=row, column=1, sticky="w", pady=3)
+        
+        row += 1
+        ttk.Label(exec_frame, text="Max concurrent browsers:").grid(row=row, column=0, sticky="w", pady=3)
+        self.setting_max_browsers = tk.IntVar(value=3)
+        ttk.Spinbox(exec_frame, from_=1, to=10, textvariable=self.setting_max_browsers, width=10).grid(row=row, column=1, sticky="w", pady=3)
+        
+        row += 1
+        ttk.Label(exec_frame, text="Delay between accounts (sec):").grid(row=row, column=0, sticky="w", pady=3)
+        delay_frame = ttk.Frame(exec_frame)
+        delay_frame.grid(row=row, column=1, sticky="w", pady=3)
+        self.setting_acc_delay_min = tk.IntVar(value=5)
+        self.setting_acc_delay_max = tk.IntVar(value=15)
+        ttk.Spinbox(delay_frame, from_=0, to=60, textvariable=self.setting_acc_delay_min, width=5).pack(side="left")
+        ttk.Label(delay_frame, text=" - ").pack(side="left")
+        ttk.Spinbox(delay_frame, from_=0, to=120, textvariable=self.setting_acc_delay_max, width=5).pack(side="left")
+        
+        row += 1
+        ttk.Label(exec_frame, text="Delay between actions (sec):").grid(row=row, column=0, sticky="w", pady=3)
+        action_delay_frame = ttk.Frame(exec_frame)
+        action_delay_frame.grid(row=row, column=1, sticky="w", pady=3)
+        self.setting_action_delay_min = tk.IntVar(value=2)
+        self.setting_action_delay_max = tk.IntVar(value=5)
+        ttk.Spinbox(action_delay_frame, from_=0, to=30, textvariable=self.setting_action_delay_min, width=5).pack(side="left")
+        ttk.Label(action_delay_frame, text=" - ").pack(side="left")
+        ttk.Spinbox(action_delay_frame, from_=0, to=60, textvariable=self.setting_action_delay_max, width=5).pack(side="left")
+        
+        row += 1
+        self.setting_close_browser = tk.BooleanVar(value=True)
+        ttk.Checkbutton(exec_frame, text="Close browser after action", 
+                        variable=self.setting_close_browser).grid(row=row, column=0, columnspan=2, sticky="w", pady=3)
+        
+        row += 1
+        self.setting_one_account_one_link = tk.BooleanVar(value=True)
+        ttk.Checkbutton(exec_frame, text="One account = One link (prevent duplicates)", 
+                        variable=self.setting_one_account_one_link).grid(row=row, column=0, columnspan=2, sticky="w", pady=3)
+        
+        # Save button
+        ttk.Button(exec_frame, text="💾 Save Settings", command=self._save_settings).grid(row=row+1, column=0, columnspan=2, pady=10)
+        
+        # Load settings on init
+        self._load_settings()
+        
+        # Stats frame
+        stats_frame = ttk.LabelFrame(settings_tab, text="Statistics", padding=10)
+        stats_frame.pack(fill="x", pady=5)
+        
+        self.stat_total_accounts = tk.StringVar(value="Total accounts: 0")
+        self.stat_active_accounts = tk.StringVar(value="Active accounts: 0")
+        self.stat_available_today = tk.StringVar(value="Available today: 0")
+        self.stat_total_executions = tk.StringVar(value="Total executions: 0")
+        
+        ttk.Label(stats_frame, textvariable=self.stat_total_accounts).grid(row=0, column=0, sticky="w", padx=10)
+        ttk.Label(stats_frame, textvariable=self.stat_active_accounts).grid(row=0, column=1, sticky="w", padx=10)
+        ttk.Label(stats_frame, textvariable=self.stat_available_today).grid(row=0, column=2, sticky="w", padx=10)
+        ttk.Label(stats_frame, textvariable=self.stat_total_executions).grid(row=0, column=3, sticky="w", padx=10)
+        
+        ttk.Button(stats_frame, text="🔄 Refresh Stats", command=self._refresh_stats).grid(row=1, column=0, columnspan=4, pady=5)
+    
+    def _refresh_executions(self) -> None:
+        """Refresh link executions list"""
+        def job():
+            resp = self._safe_request_sync("GET", "/api/link-executions")
+            if resp and resp.ok:
+                data = resp.json()
+                self.root.after(0, lambda: self._fill_executions_list(data))
+        self._run_bg(job)
+    
+    def _fill_executions_list(self, data: List[dict]) -> None:
+        """Fill executions list with data"""
+        if not self.link_executions_list:
+            return
+        self.link_executions_list.delete(0, "end")
+        
+        # Sort by created_at descending
+        sorted_data = sorted(data, key=lambda x: x.get("created_at", ""), reverse=True)
+        
+        for ex in sorted_data:
+            status = ex.get("status", "unknown")
+            status_icon = {"pending": "⏳", "running": "🔄", "completed": "✅", "failed": "❌"}.get(status, "❓")
+            
+            executed = len(ex.get("executed_accounts", []))
+            failed = len(ex.get("failed_accounts", []))
+            total = ex.get("accounts_count", 0)
+            
+            link = ex.get("link", "")[:50]
+            actions = ", ".join(ex.get("actions", []))
+            
+            line = f"{status_icon} {ex.get('id', '')[:8]} | {status:10} | {executed}/{total} done | {actions} | {link}"
+            self.link_executions_list.insert("end", line)
+            
+            # Color by status
+            idx = self.link_executions_list.size() - 1
+            if status == "completed":
+                self.link_executions_list.itemconfig(idx, fg="#4caf50")
+            elif status == "failed":
+                self.link_executions_list.itemconfig(idx, fg="#f44336")
+            elif status == "running":
+                self.link_executions_list.itemconfig(idx, fg="#2196f3")
+        
+        # Store data for selection
+        self._executions_data = sorted_data
+    
+    def _on_execution_select(self, event) -> None:
+        """Handle execution selection"""
+        sel = self.link_executions_list.curselection()
+        if not sel:
+            return
+        
+        idx = sel[0]
+        if hasattr(self, '_executions_data') and idx < len(self._executions_data):
+            ex = self._executions_data[idx]
+            self.selected_execution_id = ex.get("id")
+            
+            self.exec_detail_link.set(ex.get("link", ""))
+            self.exec_detail_status.set(f"{ex.get('status', '')} - {', '.join(ex.get('actions', []))}")
+            
+            executed = len(ex.get("executed_accounts", []))
+            failed = len(ex.get("failed_accounts", []))
+            total = ex.get("accounts_count", 0)
+            self.exec_detail_progress.set(f"{executed}/{total} completed, {failed} failed")
+    
+    def _cancel_execution(self) -> None:
+        """Cancel selected execution"""
+        if not self.selected_execution_id:
+            messagebox.showwarning("Warning", "Select an execution first")
+            return
+        # For now just delete it
+        self._delete_execution()
+    
+    def _delete_execution(self) -> None:
+        """Delete selected execution"""
+        if not self.selected_execution_id:
+            messagebox.showwarning("Warning", "Select an execution first")
+            return
+        
+        def job():
+            resp = self._safe_request_sync("DELETE", f"/api/link-executions/{self.selected_execution_id}")
+            if resp and resp.ok:
+                self._log(f"Deleted execution: {self.selected_execution_id}")
+                self._refresh_executions()
+        self._run_bg(job)
+    
+    def _clear_completed_executions(self) -> None:
+        """Clear all completed executions"""
+        if not hasattr(self, '_executions_data'):
+            return
+        
+        def job():
+            for ex in self._executions_data:
+                if ex.get("status") in ("completed", "failed"):
+                    self._safe_request_sync("DELETE", f"/api/link-executions/{ex.get('id')}")
+            self._refresh_executions()
+        
+        self._run_bg(job)
+    
+    def _load_settings(self) -> None:
+        """Load execution settings"""
+        def job():
+            resp = self._safe_request_sync("GET", "/api/execution-settings")
+            if resp and resp.ok:
+                data = resp.json()
+                self.root.after(0, lambda: self._apply_settings(data))
+        self._run_bg(job)
+    
+    def _apply_settings(self, data: dict) -> None:
+        """Apply loaded settings to UI"""
+        self.setting_max_daily.set(data.get("max_daily_uses_per_account", 10))
+        self.setting_max_browsers.set(data.get("max_concurrent_browsers", 3))
+        self.setting_acc_delay_min.set(data.get("delay_between_accounts_min", 5))
+        self.setting_acc_delay_max.set(data.get("delay_between_accounts_max", 15))
+        self.setting_action_delay_min.set(data.get("delay_between_actions_min", 2))
+        self.setting_action_delay_max.set(data.get("delay_between_actions_max", 5))
+        self.setting_close_browser.set(data.get("close_browser_after_action", True))
+        self.setting_one_account_one_link.set(data.get("one_account_one_link", True))
+    
+    def _save_settings(self) -> None:
+        """Save execution settings"""
+        payload = {
+            "max_daily_uses_per_account": self.setting_max_daily.get(),
+            "max_concurrent_browsers": self.setting_max_browsers.get(),
+            "delay_between_accounts_min": self.setting_acc_delay_min.get(),
+            "delay_between_accounts_max": self.setting_acc_delay_max.get(),
+            "delay_between_actions_min": self.setting_action_delay_min.get(),
+            "delay_between_actions_max": self.setting_action_delay_max.get(),
+            "close_browser_after_action": self.setting_close_browser.get(),
+            "one_account_one_link": self.setting_one_account_one_link.get()
+        }
+        
+        def job():
+            resp = self._safe_request_sync("PUT", "/api/execution-settings", json=payload)
+            if resp and resp.ok:
+                self._log("✓ Settings saved")
+            else:
+                self._log("✗ Failed to save settings")
+        self._run_bg(job)
+    
+    def _refresh_stats(self) -> None:
+        """Refresh statistics"""
+        def job():
+            # Get accounts
+            resp = self._safe_request_sync("GET", "/api/accounts")
+            if resp and resp.ok:
+                accounts = resp.json()
+                total = len(accounts)
+                active = len([a for a in accounts if a.get("status") == "active"])
+                # For available today, we'd need to check last_used and today_uses
+                available = len([a for a in accounts if a.get("status") == "active" and a.get("adspower_profile_id")])
+                
+                self.root.after(0, lambda: self.stat_total_accounts.set(f"Total accounts: {total}"))
+                self.root.after(0, lambda: self.stat_active_accounts.set(f"Active accounts: {active}"))
+                self.root.after(0, lambda: self.stat_available_today.set(f"With AdsPower: {available}"))
+            
+            # Get executions
+            resp = self._safe_request_sync("GET", "/api/link-executions")
+            if resp and resp.ok:
+                executions = resp.json()
+                self.root.after(0, lambda: self.stat_total_executions.set(f"Total executions: {len(executions)}"))
+        
+        self._run_bg(job)
+
     def _tg_connect(self) -> None:
         """Start/Stop Telegram bot"""
         if self.tg_bot_manager and self.tg_bot_manager.is_running:
@@ -2317,7 +3132,7 @@ class GuiApp:
         self.root.after(0, update)
     
     def _tg_execute_action(self, action: str) -> None:
-        """Execute action on selected link"""
+        """Execute action on selected link using new execution system"""
         link = self.tg_selected_link.get().strip()
         if not link:
             messagebox.showwarning("Warning", "No link selected")
@@ -2328,35 +3143,30 @@ class GuiApp:
         delay_min = self.tg_delay_min.get()
         delay_max = self.tg_delay_max.get()
         
-        self._log(f"Executing {action} on {link} with {count} accounts ({mode})")
+        self._log(f"🚀 Creating execution: {action} on {link} with {count} accounts ({mode})")
         
-        # Create task via API
+        # Create link execution via new API
         def job():
             try:
-                actions = []
-                if action == "view":
-                    actions.append({"type": "VIEW", "count": count})
-                elif action == "like":
-                    actions.append({"type": "LIKE", "count": count})
-                elif action == "retweet":
-                    actions.append({"type": "RETWEET", "count": count})
-                elif action == "follow":
-                    actions.append({"type": "FOLLOW", "count": count})
-                elif action == "comment":
-                    actions.append({"type": "COMMENT", "count": count})
-                
                 payload = {
-                    "url": link,
-                    "actions": actions,
-                    "batch_size": count,
-                    "wait": [delay_min, delay_max]
+                    "link": link,
+                    "actions": [action.lower()],
+                    "accounts_count": count,
+                    "accounts_mode": mode,
+                    "delay_min": delay_min,
+                    "delay_max": delay_max,
+                    "source": "telegram"
                 }
                 
-                resp = requests.post(f"{self.server_url.get()}/api/tasks", json=payload, timeout=5)
+                resp = requests.post(f"{self.server_url.get()}/api/link-executions", json=payload, timeout=5)
                 if resp.ok:
-                    self._log(f"✓ Task created: {action} on {link}")
+                    result = resp.json()
+                    self._log(f"✓ Execution created: {result.get('id')} - {action} on {link}")
                 else:
-                    self._log(f"✗ Failed to create task: {resp.text}")
+                    self._log(f"✗ Failed to create execution: {resp.text}")
+                    
+            except Exception as e:
+                self._log(f"✗ Error: {e}")
                     
             except Exception as e:
                 self._log(f"✗ Error: {e}")
@@ -2399,28 +3209,30 @@ class GuiApp:
         ttk.Button(dialog, text="Apply", command=apply).pack(pady=10)
     
     def _execute_preset_on_link(self, link: str, preset: dict) -> None:
-        """Execute preset actions on a link"""
-        actions = []
-        if preset.get("actions"):
-            for action in preset["actions"]:
-                actions.append({"type": action.upper(), "count": preset.get("accounts_count", 5)})
+        """Execute preset actions on a link using new execution system"""
+        actions = preset.get("actions", [])
         
         if not actions:
             self._log("Preset has no actions defined")
             return
         
         payload = {
-            "url": link,
-            "actions": actions,
-            "batch_size": preset.get("accounts_count", 5),
-            "wait": [preset.get("delay_min", 5), preset.get("delay_max", 30)]
+            "link": link,
+            "actions": actions,  # Already lowercase from preset
+            "accounts_count": preset.get("accounts_count", 5),
+            "accounts_mode": preset.get("accounts_mode", "random"),
+            "delay_min": preset.get("delay_min", 5),
+            "delay_max": preset.get("delay_max", 30),
+            "source": "preset",
+            "preset_id": preset.get("id")
         }
         
         def job():
             try:
-                resp = requests.post(f"{self.server_url.get()}/api/tasks", json=payload, timeout=5)
+                resp = requests.post(f"{self.server_url.get()}/api/link-executions", json=payload, timeout=5)
                 if resp.ok:
-                    self._log(f"✓ Preset '{preset.get('name')}' applied to {link}")
+                    result = resp.json()
+                    self._log(f"✓ Preset '{preset.get('name')}' applied to {link} (ID: {result.get('id')})")
                 else:
                     self._log(f"✗ Failed: {resp.text}")
             except Exception as e:
@@ -2610,10 +3422,8 @@ class GuiApp:
         if not self.console_text:
             return
         def _append():
-            self.console_text.configure(state="normal")
             self.console_text.insert("end", f"{msg}\n")
             self.console_text.see("end")
-            self.console_text.configure(state="disabled")
 
         # Ensure thread-safe UI updates
         self.root.after(0, _append)

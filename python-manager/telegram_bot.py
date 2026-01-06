@@ -89,6 +89,9 @@ class TelegramBotManager:
         self.on_new_message: Optional[Callable[[TelegramMessage], None]] = None
         self.on_connection_status: Optional[Callable[[bool, str], None]] = None
         
+        # API URL for saving to server
+        self.api_url = "http://localhost:8000"
+        
         # Store recent messages (limited buffer)
         self.messages: List[TelegramMessage] = []
         self.max_messages = 1000
@@ -98,6 +101,9 @@ class TelegramBotManager:
         
         # Monitored chat IDs (empty = all)
         self.monitored_chat_ids: List[int] = []
+        
+        # Load history on init
+        self._load_history()
         
     def extract_x_links(self, text: str) -> List[str]:
         """Extract X.com/Twitter links from text"""
@@ -128,6 +134,79 @@ class TelegramBotManager:
                 unique_links.append(link)
         
         return unique_links
+    
+    def _load_history(self) -> None:
+        """Load message and chat history from server"""
+        import requests
+        try:
+            # Load chats
+            resp = requests.get(f"{self.api_url}/api/telegram/chats", timeout=5)
+            if resp.ok:
+                chats = resp.json()
+                for chat in chats:
+                    chat_id = chat.get("chat_id")
+                    if chat_id:
+                        self.chats[int(chat_id)] = ChatInfo(
+                            chat_id=int(chat_id),
+                            title=chat.get("title", f"Chat {chat_id}"),
+                            type=chat.get("type", "private")
+                        )
+                logger.info(f"Loaded {len(self.chats)} chats from history")
+            
+            # Load messages
+            resp = requests.get(f"{self.api_url}/api/telegram/messages?limit=500", timeout=5)
+            if resp.ok:
+                messages = resp.json()
+                for msg_data in messages:
+                    try:
+                        date = None
+                        if msg_data.get("date"):
+                            from datetime import datetime
+                            try:
+                                date = datetime.fromisoformat(msg_data["date"])
+                            except:
+                                pass
+                        
+                        msg = TelegramMessage(
+                            message_id=msg_data.get("message_id", 0),
+                            chat_id=msg_data.get("chat_id", 0),
+                            chat_title=msg_data.get("chat_title", ""),
+                            sender_name=msg_data.get("sender_name", ""),
+                            text=msg_data.get("text", ""),
+                            date=date,
+                            x_links=msg_data.get("x_links", [])
+                        )
+                        self.messages.append(msg)
+                    except Exception as e:
+                        logger.warning(f"Failed to load message: {e}")
+                logger.info(f"Loaded {len(self.messages)} messages from history")
+                
+        except Exception as e:
+            logger.warning(f"Failed to load history: {e}")
+    
+    def _save_message(self, message: TelegramMessage) -> None:
+        """Save a message to server"""
+        import requests
+        try:
+            requests.post(
+                f"{self.api_url}/api/telegram/save-message",
+                json=message.to_dict(),
+                timeout=2
+            )
+        except Exception as e:
+            logger.debug(f"Failed to save message: {e}")
+    
+    def _save_chat(self, chat: ChatInfo) -> None:
+        """Save a chat to server"""
+        import requests
+        try:
+            requests.post(
+                f"{self.api_url}/api/telegram/save-chat",
+                json=chat.to_dict(),
+                timeout=2
+            )
+        except Exception as e:
+            logger.debug(f"Failed to save chat: {e}")
     
     async def start(self, bot_token: str) -> bool:
         """
@@ -309,12 +388,15 @@ class TelegramBotManager:
         
         # Update chat info
         chat = message.chat
-        if chat.id not in self.chats:
+        is_new_chat = chat.id not in self.chats
+        if is_new_chat:
             self.chats[chat.id] = ChatInfo(
                 chat_id=chat.id,
                 title=chat.title or chat.first_name or f"Chat {chat.id}",
                 type=chat.type
             )
+            # Save new chat to history
+            self._save_chat(self.chats[chat.id])
         
         # Check if we should monitor this chat
         if self.monitored_chat_ids and chat.id not in self.monitored_chat_ids:
@@ -346,6 +428,9 @@ class TelegramBotManager:
         if len(self.messages) > self.max_messages:
             self.messages = self.messages[-self.max_messages:]
         
+        # Save to history
+        self._save_message(tg_message)
+        
         # Notify GUI
         if self.on_new_message:
             self.on_new_message(tg_message)
@@ -367,12 +452,14 @@ class TelegramBotManager:
             if x_links:
                 # Update chat info
                 chat = message.chat
-                if chat.id not in self.chats:
+                is_new_chat = chat.id not in self.chats
+                if is_new_chat:
                     self.chats[chat.id] = ChatInfo(
                         chat_id=chat.id,
                         title=chat.title or chat.first_name or f"Chat {chat.id}",
                         type=chat.type
                     )
+                    self._save_chat(self.chats[chat.id])
                 
                 sender_name = ""
                 if message.from_user:
@@ -391,6 +478,9 @@ class TelegramBotManager:
                 self.messages.append(tg_message)
                 if len(self.messages) > self.max_messages:
                     self.messages = self.messages[-self.max_messages:]
+                
+                # Save to history
+                self._save_message(tg_message)
                 
                 if self.on_new_message:
                     self.on_new_message(tg_message)
