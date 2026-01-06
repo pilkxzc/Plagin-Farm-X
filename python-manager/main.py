@@ -333,16 +333,24 @@ app.router.lifespan_context = lifespan
 async def create_account(payload: CreateAccountRequest):
     async with state.lock:
         if payload.account_hash in state.accounts:
-            # Update adspower_profile_id and profile_number if provided and were null
+            # Update fields if provided and existing is null/empty
             existing = state.accounts[payload.account_hash]
+            # Update nickname if provided and existing is empty
+            if payload.nickname and not existing.nickname:
+                existing.nickname = payload.nickname
+            # Update adspower_profile_id if provided and existing is empty
             if payload.adspower_profile_id and not existing.adspower_profile_id:
                 existing.adspower_profile_id = payload.adspower_profile_id
+            # Update profile_number if provided and existing is empty
             if payload.profile_number and not existing.profile_number:
                 existing.profile_number = payload.profile_number
-            # Update status if provided
+            # Update status if provided (but don't overwrite disabled with active)
             if payload.status:
-                existing.status = payload.status
+                # Don't let extension reset disabled to active
+                if not (existing.status == "disabled" and payload.status == "active"):
+                    existing.status = payload.status
             state._save()
+            logger.info(f"Updated account {payload.account_hash[:8]}: nick={existing.nickname}, pid={existing.adspower_profile_id}, num={existing.profile_number}")
             return existing
         acc = Account(
             account_hash=payload.account_hash,
@@ -353,6 +361,7 @@ async def create_account(payload: CreateAccountRequest):
         )
         state.accounts[payload.account_hash] = acc
         state._save()
+        logger.info(f"Created account {payload.account_hash[:8]}: nick={acc.nickname}, pid={acc.adspower_profile_id}, num={acc.profile_number}")
         return acc
 
 
@@ -749,6 +758,35 @@ async def update_account_status(account_hash: str, body: dict):
     return {"error": "not found"}
 
 
+class UpdateAccountRequest(BaseModel):
+    nickname: Optional[str] = None
+    status: Optional[str] = None
+    adspower_profile_id: Optional[str] = None
+    profile_number: Optional[int] = None
+
+
+@app.put("/api/accounts/{account_hash}")
+async def update_account_full(account_hash: str, payload: UpdateAccountRequest):
+    """Update all fields of an account"""
+    async with state.lock:
+        acc = state.accounts.get(account_hash)
+        if not acc:
+            return {"error": "not found"}
+        
+        # Update all provided fields
+        if payload.nickname is not None:
+            acc.nickname = payload.nickname
+        if payload.status is not None:
+            acc.status = payload.status
+        if payload.adspower_profile_id is not None:
+            acc.adspower_profile_id = payload.adspower_profile_id
+        if payload.profile_number is not None:
+            acc.profile_number = payload.profile_number
+        
+        state._save()
+        return acc
+
+
 @app.delete("/api/tasks/{task_id}")
 async def delete_task(task_id: str):
     async with state.lock:
@@ -850,6 +888,7 @@ class GuiApp:
         self.accounts_list = tk.Listbox(acc_tab, height=8) if tk else None
         if self.accounts_list:
             self.accounts_list.grid(row=5, column=0, columnspan=2, sticky="nsew", pady=4)
+            self.accounts_list.bind("<Double-1>", self._on_account_double_click)
             acc_tab.rowconfigure(5, weight=1)
 
         # Tasks tab
@@ -966,8 +1005,10 @@ class GuiApp:
         btn_frame = ttk.Frame(ads_tab)
         btn_frame.grid(row=1, column=0, columnspan=2, sticky="w", pady=4)
         ttk.Button(btn_frame, text="List Profiles", command=self.list_adspower_profiles).grid(row=0, column=0, padx=2)
-        self.sync_btn = ttk.Button(btn_frame, text="Sync All Profiles", command=self.sync_adspower_profiles)
+        self.sync_btn = ttk.Button(btn_frame, text="Sync All", command=lambda: self.sync_adspower_profiles(skip_disabled=False))
         self.sync_btn.grid(row=0, column=1, padx=2)
+        self.sync_active_btn = ttk.Button(btn_frame, text="Sync Active Only", command=lambda: self.sync_adspower_profiles(skip_disabled=True))
+        self.sync_active_btn.grid(row=0, column=2, padx=2)
         
         # Progress bar
         self.sync_progress = ttk.Progressbar(ads_tab, mode='determinate', length=400) if tk else None
@@ -1131,6 +1172,145 @@ class GuiApp:
                 self._log(f"Account {h} set to {status}")
                 self.refresh_accounts()
         self._run_bg(job)
+
+    def _on_account_double_click(self, event) -> None:
+        """Handle double-click on account to open edit dialog"""
+        h = self._get_selected_account_hash()
+        if not h:
+            return
+        self._open_edit_account_dialog(h)
+
+    def _open_edit_account_dialog(self, account_hash: str) -> None:
+        """Open dialog to edit account details"""
+        # Find account data
+        acc_data = None
+        for acc in state.accounts.values():
+            if isinstance(acc, dict):
+                ah = acc.get("account_hash", "")
+            else:
+                ah = getattr(acc, "account_hash", "")
+            if ah == account_hash:
+                if isinstance(acc, dict):
+                    acc_data = acc
+                else:
+                    acc_data = {
+                        "account_hash": acc.account_hash,
+                        "nickname": acc.nickname,
+                        "status": acc.status,
+                        "adspower_profile_id": acc.adspower_profile_id,
+                        "profile_number": acc.profile_number
+                    }
+                break
+        
+        if not acc_data:
+            messagebox.showerror("Error", f"Account not found: {account_hash[:8]}")
+            return
+        
+        # Create edit dialog
+        dialog = tk.Toplevel(self.root)
+        dialog.title(f"Edit Account: {acc_data.get('nickname', account_hash[:8])}")
+        dialog.geometry("450x350")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        
+        # Variables for fields
+        var_nickname = tk.StringVar(value=acc_data.get("nickname") or "")
+        var_status = tk.StringVar(value=acc_data.get("status") or "active")
+        var_adspower_id = tk.StringVar(value=acc_data.get("adspower_profile_id") or "")
+        var_profile_num = tk.StringVar(value=str(acc_data.get("profile_number") or ""))
+        
+        # Form fields
+        frame = ttk.Frame(dialog, padding=15)
+        frame.pack(fill="both", expand=True)
+        
+        row = 0
+        ttk.Label(frame, text="Account Hash:").grid(row=row, column=0, sticky="w", pady=3)
+        hash_entry = ttk.Entry(frame, width=50)
+        hash_entry.insert(0, account_hash)
+        hash_entry.config(state="readonly")
+        hash_entry.grid(row=row, column=1, sticky="we", pady=3)
+        row += 1
+        
+        ttk.Label(frame, text="Nickname:").grid(row=row, column=0, sticky="w", pady=3)
+        ttk.Entry(frame, textvariable=var_nickname, width=50).grid(row=row, column=1, sticky="we", pady=3)
+        row += 1
+        
+        ttk.Label(frame, text="Status:").grid(row=row, column=0, sticky="w", pady=3)
+        status_combo = ttk.Combobox(frame, textvariable=var_status, values=["active", "disabled", "banned", "suspended"], width=47)
+        status_combo.grid(row=row, column=1, sticky="we", pady=3)
+        row += 1
+        
+        ttk.Label(frame, text="AdsPower Profile ID:").grid(row=row, column=0, sticky="w", pady=3)
+        ttk.Entry(frame, textvariable=var_adspower_id, width=50).grid(row=row, column=1, sticky="we", pady=3)
+        row += 1
+        
+        ttk.Label(frame, text="Profile Number:").grid(row=row, column=0, sticky="w", pady=3)
+        ttk.Entry(frame, textvariable=var_profile_num, width=50).grid(row=row, column=1, sticky="we", pady=3)
+        row += 1
+        
+        # Buttons
+        btn_frame = ttk.Frame(frame)
+        btn_frame.grid(row=row, column=0, columnspan=2, pady=20)
+        
+        def save_changes():
+            # Prepare update payload
+            profile_num = None
+            try:
+                if var_profile_num.get().strip():
+                    profile_num = int(var_profile_num.get().strip())
+            except ValueError:
+                messagebox.showerror("Error", "Profile Number must be a number")
+                return
+            
+            payload = {
+                "nickname": var_nickname.get().strip() or None,
+                "status": var_status.get(),
+                "adspower_profile_id": var_adspower_id.get().strip() or None,
+                "profile_number": profile_num
+            }
+            
+            def job():
+                resp = self._safe_request_sync("PUT", f"/api/accounts/{account_hash}", json=payload)
+                if resp and resp.ok:
+                    self._log(f"Account updated: {var_nickname.get()}")
+                    self.refresh_accounts()
+                    dialog.destroy()
+                else:
+                    err = resp.text if resp else "Request failed"
+                    self.root.after(0, lambda: messagebox.showerror("Error", f"Failed to update: {err}"))
+            
+            self._run_bg(job)
+        
+        def delete_account():
+            if messagebox.askyesno("Confirm Delete", f"Delete account {var_nickname.get()}?"):
+                def job():
+                    resp = self._safe_request_sync("DELETE", f"/api/accounts/{account_hash}")
+                    if resp and resp.ok:
+                        self._log(f"Account deleted: {var_nickname.get()}")
+                        self.refresh_accounts()
+                        dialog.destroy()
+                self._run_bg(job)
+        
+        ttk.Button(btn_frame, text="💾 Save", command=save_changes).pack(side="left", padx=5)
+        ttk.Button(btn_frame, text="🗑 Delete", command=delete_account).pack(side="left", padx=5)
+        ttk.Button(btn_frame, text="Cancel", command=dialog.destroy).pack(side="left", padx=5)
+        
+        # Open AdsPower profile button
+        row += 1
+        def open_profile():
+            pid = var_adspower_id.get().strip()
+            if not pid:
+                messagebox.showwarning("Warning", "No AdsPower Profile ID set")
+                return
+            def job():
+                result = ads_client.start_profile(pid, open_tabs=1, visible=True)
+                if result:
+                    self._log(f"Opened AdsPower profile: {pid}")
+                else:
+                    self._log(f"Failed to open profile: {pid}")
+            self._run_bg(job)
+        
+        ttk.Button(frame, text="🌐 Open in AdsPower", command=open_profile).grid(row=row, column=0, columnspan=2, pady=5)
 
     def create_task(self) -> None:
         actions: List[dict] = []
@@ -1309,11 +1489,17 @@ class GuiApp:
             serial = prof.get("serial_number", "")
             self.ads_profiles_list.insert("end", f"{user_id} | {name} | Serial: {serial}")
 
-    def sync_adspower_profiles(self) -> None:
-        """Sync all AdsPower profiles synchronously with progress bar"""
+    def sync_adspower_profiles(self, skip_disabled: bool = False) -> None:
+        """Sync all AdsPower profiles synchronously with progress bar
+        
+        Args:
+            skip_disabled: If True, skip profiles that are already marked as disabled in database
+        """
         def job():
-            self._log("=== Starting AdsPower profile sync ===")
+            mode_text = "ACTIVE ONLY" if skip_disabled else "ALL"
+            self._log(f"=== Starting AdsPower profile sync ({mode_text}) ===")
             self.sync_btn.configure(state="disabled")
+            self.sync_active_btn.configure(state="disabled")
             self.sync_status_label.set("Fetching profiles...")
             self.root.update()
             
@@ -1328,14 +1514,19 @@ class GuiApp:
                 total = len(profiles)
                 self._log(f"Found {total} profiles to sync")
                 
-                # Get already synced profiles (by adspower_profile_id)
+                # Get already synced profiles (by adspower_profile_id) and disabled profiles
                 already_synced_ids = set()
+                disabled_profile_ids = set()
                 for acc in state.accounts.values():
                     pid = getattr(acc, 'adspower_profile_id', None) or (acc.get('adspower_profile_id') if isinstance(acc, dict) else None)
+                    status = getattr(acc, 'status', None) or (acc.get('status') if isinstance(acc, dict) else None)
                     if pid:
                         already_synced_ids.add(pid)
+                        if status == "disabled":
+                            disabled_profile_ids.add(pid)
                 
                 self._log(f"Already synced: {len(already_synced_ids)} profiles")
+                self._log(f"Disabled profiles: {len(disabled_profile_ids)}")
                 
                 # Setup progress bar
                 if self.sync_progress:
@@ -1358,7 +1549,13 @@ class GuiApp:
                         self.sync_progress['value'] = idx
                     self.root.update()
                     
-                    # Skip already synced profiles
+                    # Skip disabled profiles if skip_disabled mode
+                    if skip_disabled and user_id in disabled_profile_ids:
+                        self._log(f"  ⏭ [{idx}/{total}] Skipping (DISABLED): {name}")
+                        skipped.append({"user_id": user_id, "name": name, "reason": "disabled"})
+                        continue
+                    
+                    # Skip already synced profiles (active ones)
                     if user_id in already_synced_ids:
                         self._log(f"  ⏭ [{idx}/{total}] Skipping (already synced): {name}")
                         skipped.append({"user_id": user_id, "name": name, "reason": "already_synced"})
@@ -1506,6 +1703,7 @@ class GuiApp:
                 self.sync_status_label.set(f"Error: {e}")
             finally:
                 self.sync_btn.configure(state="normal")
+                self.sync_active_btn.configure(state="normal")
                 self.refresh_accounts()
                 self._refresh_task_accounts()
         

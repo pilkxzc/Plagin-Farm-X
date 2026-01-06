@@ -1,11 +1,21 @@
-import { getConfig } from './config';
+import { getConfig, saveConfig } from './config';
 
-async function registerAccount(serverUrl: string, accountHash: string): Promise<void> {
+// Compute SHA-256 hash
+async function computeHash(input: string): Promise<string> {
+  const normalized = input.trim().toLowerCase();
+  const encoder = new TextEncoder();
+  const data = encoder.encode(normalized);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function registerAccount(serverUrl: string, accountHash: string, nickname?: string): Promise<void> {
   try {
     const res = await fetch(`${serverUrl}/api/accounts`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ account_hash: accountHash, type: 'normal' })
+      body: JSON.stringify({ account_hash: accountHash, nickname: nickname || null, type: 'normal' })
     });
 
     if (res.status === 409) {
@@ -14,9 +24,132 @@ async function registerAccount(serverUrl: string, accountHash: string): Promise<
 
     if (!res.ok) {
       console.error('Failed to register account', await res.text());
+    } else {
+      console.log('Account registered:', nickname || accountHash.slice(0, 8));
     }
   } catch (err) {
     console.error('Error registering account', err);
+  }
+}
+
+// Extract nickname from X.com profile page
+async function extractNicknameFromTab(tabId: number): Promise<string | null> {
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => {
+        // Try multiple selectors to find the @username
+        const selectors = [
+          // Profile page - username in header
+          'div[data-testid="UserName"] span[class*="css-1jxf684"]',
+          'span.css-1jxf684.r-bcqeeo.r-1ttztb7.r-qvutc0.r-poiln3',
+          'span.css-1jxf684',
+          // Sidebar profile link
+          'a[data-testid="AppTabBar_Profile_Link"]',
+        ];
+        
+        for (let i = 0; i < selectors.length; i++) {
+          const sel = selectors[i];
+          const elements = document.querySelectorAll(sel);
+          for (let j = 0; j < elements.length; j++) {
+            const el = elements[j];
+            const text = (el.textContent || '').trim();
+            // Check if it's a valid @username
+            if (text.startsWith('@') && text.length > 1 && text.length <= 16) {
+              const username = text.slice(1);
+              if (/^[A-Za-z0-9_]{1,15}$/.test(username)) {
+                return text;
+              }
+            }
+            // Check href for profile link
+            if (el instanceof HTMLAnchorElement) {
+              const href = el.getAttribute('href') || '';
+              const match = href.match(/^\/([A-Za-z0-9_]{1,15})$/);
+              if (match) {
+                return '@' + match[1];
+              }
+            }
+          }
+        }
+        return null;
+      }
+    });
+    
+    if (results && results[0] && results[0].result) {
+      return results[0].result;
+    }
+  } catch (err) {
+    console.error('Error extracting nickname:', err);
+  }
+  return null;
+}
+
+// Auto-setup: navigate to X.com and extract nickname
+async function autoSetupAccount(): Promise<{ nickname: string; hash: string } | null> {
+  console.log('Auto-setup: No account hash found, navigating to X.com...');
+  
+  try {
+    // Create tab and navigate to X.com/home
+    const tab = await chrome.tabs.create({ url: 'https://x.com/home', active: true });
+    if (!tab.id) return null;
+    
+    // Wait for page to load
+    await new Promise<void>((resolve) => {
+      const listener = (tabId: number, info: chrome.tabs.TabChangeInfo) => {
+        if (tabId === tab.id && info.status === 'complete') {
+          chrome.tabs.onUpdated.removeListener(listener);
+          resolve();
+        }
+      };
+      chrome.tabs.onUpdated.addListener(listener);
+      // Timeout after 30 seconds
+      setTimeout(() => {
+        chrome.tabs.onUpdated.removeListener(listener);
+        resolve();
+      }, 30000);
+    });
+    
+    // Wait a bit for dynamic content
+    await new Promise(r => setTimeout(r, 3000));
+    
+    // Try to extract nickname
+    let nickname = await extractNicknameFromTab(tab.id);
+    
+    // If not found on home, try navigating to profile
+    if (!nickname) {
+      console.log('Trying to navigate to profile page...');
+      
+      // Try to get profile URL from sidebar
+      const profileUrls = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: () => {
+          const link = document.querySelector('a[data-testid="AppTabBar_Profile_Link"]');
+          return link ? link.getAttribute('href') : null;
+        }
+      });
+      
+      if (profileUrls && profileUrls[0] && profileUrls[0].result) {
+        const profilePath = profileUrls[0].result;
+        await chrome.tabs.update(tab.id, { url: `https://x.com${profilePath}` });
+        await new Promise(r => setTimeout(r, 3000));
+        nickname = await extractNicknameFromTab(tab.id);
+      }
+    }
+    
+    // Close tab
+    await chrome.tabs.remove(tab.id);
+    
+    if (nickname) {
+      const hash = await computeHash(nickname);
+      console.log('Auto-setup complete:', nickname, '->', hash.slice(0, 8));
+      return { nickname, hash };
+    }
+    
+    console.log('Auto-setup: Could not extract nickname');
+    return null;
+  } catch (err) {
+    console.error('Auto-setup error:', err);
+    return null;
   }
 }
 
@@ -48,15 +181,34 @@ class AgentConnection {
   }
 
   async connect(): Promise<void> {
-    const config = await getConfig();
+    let config = await getConfig();
 
+    // Auto-setup if no account hash configured
     if (!config.accountHash) {
-      console.error('Account hash not configured');
-      await this.setStatus('missing_hash', 'Set account hash in options');
-      return;
+      console.log('No account hash - attempting auto-setup...');
+      await this.setStatus('auto_setup', 'Detecting Twitter account...');
+      
+      const result = await autoSetupAccount();
+      
+      if (result) {
+        // Save to config
+        config = {
+          ...config,
+          accountHash: result.hash,
+          nickname: result.nickname
+        };
+        await saveConfig(config);
+        console.log('Auto-setup saved:', result.nickname);
+        await this.setStatus('auto_setup_done', `Found: ${result.nickname}`);
+      } else {
+        console.error('Auto-setup failed - please configure manually');
+        await this.setStatus('missing_hash', 'Auto-setup failed. Set account hash in options');
+        this.scheduleReconnect(); // Try again later
+        return;
+      }
     }
 
-    await registerAccount(config.serverUrl, config.accountHash);
+    await registerAccount(config.serverUrl, config.accountHash, config.nickname);
 
     try {
       // Always send account_hash as query param (required by Python manager ws)
