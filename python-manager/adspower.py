@@ -534,50 +534,52 @@ class AdsPowerClient:
                     logger.warning(f"[Selenium] Account suspended/locked! URL: {current_url}")
                     return "__SUSPENDED__"
 
-                # Step 2: Click on profile link in sidebar or navigate via menu
+                # Step 2: Get profile URL from sidebar and navigate directly (don't click - may open ads)
+                profile_url = None
                 try:
-                    # Try to find and click profile link in navigation
-                    profile_links = [
-                        (By.XPATH, "//a[@data-testid='AppTabBar_Profile_Link']"),
-                        (By.XPATH, "//a[contains(@href, '/') and @role='link']//span[contains(text(), 'Profile') or contains(text(), 'Профіль') or contains(text(), 'Профиль')]"),
-                        (By.CSS_SELECTOR, "a[data-testid='AppTabBar_Profile_Link']"),
-                    ]
-                    clicked = False
-                    for by, sel in profile_links:
-                        try:
-                            link = driver.find_element(by, sel)
-                            link.click()
-                            clicked = True
-                            logger.info(f"[Selenium] Clicked profile link")
-                            time.sleep(3)
-                            break
-                        except Exception:
-                            continue
-                    
-                    if not clicked:
-                        # Fallback: get profile URL from sidebar link href
-                        try:
-                            profile_link = driver.find_element(By.CSS_SELECTOR, "a[data-testid='AppTabBar_Profile_Link']")
-                            profile_url = profile_link.get_attribute("href")
-                            if profile_url:
-                                driver.get(profile_url)
-                                time.sleep(3)
-                                logger.info(f"[Selenium] Navigated to profile: {profile_url}")
-                        except Exception:
-                            pass
+                    profile_link = driver.find_element(By.CSS_SELECTOR, "a[data-testid='AppTabBar_Profile_Link']")
+                    profile_url = profile_link.get_attribute("href")
+                    if profile_url:
+                        logger.info(f"[Selenium] Found profile URL: {profile_url}")
+                        driver.get(profile_url)
+                        time.sleep(3)
+                        logger.info(f"[Selenium] Navigated directly to profile")
                 except Exception as e:
-                    logger.debug(f"[Selenium] Could not click profile: {e}")
+                    logger.debug(f"[Selenium] Could not get profile URL: {e}")
 
                 logger.info(f"[Selenium] Current URL: {driver.current_url}")
                 
-                # Check again for suspended/locked after navigation
+                # Check again for suspended/locked or wrong pages after navigation
                 current_url = driver.current_url
+                # List of URLs that are NOT user profile pages - don't extract handles from them
+                bad_urls = ["/account/access", "/i/flow/consent", "/suspend", "/i/premium", "/i/verified", "/i/connect", "/home", "/explore", "/notifications", "/messages"]
+                is_bad_url = any(bad in current_url for bad in bad_urls)
+                
                 if "/account/access" in current_url or "/i/flow/consent" in current_url or "/suspend" in current_url:
                     logger.warning(f"[Selenium] Account suspended/locked! URL: {current_url}")
                     return "__SUSPENDED__"
+                
+                # Only extract handle if we're on a real profile page (x.com/username)
+                # Profile URLs look like: https://x.com/username (no /i/, /home, etc.)
+                def is_profile_url(url):
+                    """Check if URL is a user profile page"""
+                    import re
+                    # Match x.com/username where username is alphanumeric with underscores
+                    match = re.search(r'x\.com/([A-Za-z0-9_]{1,15})(?:\?|$|/(?:with_replies|media|likes))', url)
+                    if match:
+                        username = match.group(1)
+                        # Exclude known non-profile paths
+                        excluded = ['home', 'explore', 'notifications', 'messages', 'settings', 'i', 'search', 'compose']
+                        return username.lower() not in excluded
+                    return False
 
-                # Step 3: Try to extract handle from current page
-                handle = find_handle_on_profile_page()
+                # Step 3: Try to extract handle from current page (only if on profile)
+                if is_profile_url(current_url):
+                    handle = find_handle_on_profile_page()
+                    if handle:
+                        return handle
+                else:
+                    logger.info(f"[Selenium] Not a profile URL, skipping handle extraction: {current_url}")
                 if handle:
                     return handle
 
