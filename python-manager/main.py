@@ -1033,6 +1033,12 @@ class GuiApp:
             ads_tab.rowconfigure(4, weight=1)
             ads_tab.columnconfigure(0, weight=1)
 
+        # Telegram tab
+        self._build_telegram_tab(notebook)
+
+        # Presets tab
+        self._build_presets_tab(notebook)
+
         # Status line
         status_frame = ttk.Frame(self.root, padding=6)
         status_frame.grid(row=1, column=0, sticky="we")
@@ -1784,6 +1790,734 @@ class GuiApp:
         content = self.console_text.get("1.0", "end")
         Path(filename).write_text(content, encoding="utf-8")
         self._console_log(f"✓ Console saved to {filename}")
+
+    # ==================== TELEGRAM INTEGRATION ====================
+    
+    def _build_telegram_tab(self, notebook) -> None:
+        """Build Telegram monitoring tab with chat-like UI"""
+        tg_tab = ttk.Frame(notebook, padding=5)
+        notebook.add(tg_tab, text="📱 Telegram")
+        
+        # Top panel - Connection settings (simplified for Bot API)
+        conn_frame = ttk.LabelFrame(tg_tab, text="Telegram Bot", padding=5)
+        conn_frame.grid(row=0, column=0, columnspan=2, sticky="ew", pady=2)
+        
+        # Bot token only
+        ttk.Label(conn_frame, text="Bot Token:").grid(row=0, column=0, sticky="w", padx=2)
+        self.tg_bot_token = tk.StringVar(value=os.getenv("TELEGRAM_BOT_TOKEN", ""))
+        token_entry = ttk.Entry(conn_frame, textvariable=self.tg_bot_token, width=50, show="*")
+        token_entry.grid(row=0, column=1, sticky="we", padx=2)
+        
+        self.tg_connect_btn = ttk.Button(conn_frame, text="▶ Start Bot", command=self._tg_connect)
+        self.tg_connect_btn.grid(row=0, column=2, padx=5)
+        
+        self.tg_status = tk.StringVar(value="⚪ Not started")
+        ttk.Label(conn_frame, textvariable=self.tg_status).grid(row=0, column=3, padx=5)
+        
+        # Info label
+        info_text = "Get token from @BotFather. Add bot to groups/channels to monitor X.com links."
+        ttk.Label(conn_frame, text=info_text, foreground="gray").grid(row=1, column=0, columnspan=4, sticky="w", pady=2)
+        
+        # Main content - Split into chats list and messages
+        content_frame = ttk.Frame(tg_tab)
+        content_frame.grid(row=1, column=0, columnspan=2, sticky="nsew", pady=5)
+        tg_tab.rowconfigure(1, weight=1)
+        tg_tab.columnconfigure(0, weight=1)
+        
+        # Left panel - Chats list
+        chats_frame = ttk.LabelFrame(content_frame, text="Chats", padding=3)
+        chats_frame.grid(row=0, column=0, sticky="nsew", padx=2)
+        content_frame.columnconfigure(0, weight=0)
+        content_frame.columnconfigure(1, weight=1)
+        content_frame.rowconfigure(0, weight=1)
+        
+        # Filter for chats
+        filter_frame = ttk.Frame(chats_frame)
+        filter_frame.pack(fill="x", pady=2)
+        self.tg_chat_filter = tk.StringVar()
+        ttk.Entry(filter_frame, textvariable=self.tg_chat_filter, width=25).pack(side="left", fill="x", expand=True)
+        ttk.Button(filter_frame, text="🔍", width=3, command=self._tg_filter_chats).pack(side="right")
+        
+        # Chats listbox with scrollbar
+        chats_scroll = ttk.Scrollbar(chats_frame)
+        chats_scroll.pack(side="right", fill="y")
+        self.tg_chats_list = tk.Listbox(chats_frame, width=30, height=20, yscrollcommand=chats_scroll.set,
+                                         bg="#1e1e1e", fg="#ffffff", selectbackground="#0078d4",
+                                         font=("Segoe UI", 9))
+        self.tg_chats_list.pack(fill="both", expand=True)
+        chats_scroll.config(command=self.tg_chats_list.yview)
+        self.tg_chats_list.bind("<<ListboxSelect>>", self._tg_on_chat_select)
+        
+        # Right panel - Messages (Telegram-style)
+        msg_frame = ttk.LabelFrame(content_frame, text="Messages", padding=3)
+        msg_frame.grid(row=0, column=1, sticky="nsew", padx=2)
+        
+        # Messages display (Text widget styled like Telegram)
+        msg_scroll = ttk.Scrollbar(msg_frame)
+        msg_scroll.pack(side="right", fill="y")
+        self.tg_messages = tk.Text(msg_frame, wrap="word", height=20,
+                                    bg="#0e1621", fg="#ffffff", 
+                                    insertbackground="#ffffff",
+                                    font=("Segoe UI", 10),
+                                    state="disabled",
+                                    yscrollcommand=msg_scroll.set)
+        self.tg_messages.pack(fill="both", expand=True)
+        msg_scroll.config(command=self.tg_messages.yview)
+        
+        # Configure tags for message styling
+        self.tg_messages.tag_configure("sender", foreground="#6ab7ff", font=("Segoe UI", 10, "bold"))
+        self.tg_messages.tag_configure("time", foreground="#8b8b8b", font=("Segoe UI", 8))
+        self.tg_messages.tag_configure("text", foreground="#ffffff")
+        self.tg_messages.tag_configure("link", foreground="#64b5f6", underline=True)
+        self.tg_messages.tag_configure("twitter_link", foreground="#1da1f2", underline=True, font=("Segoe UI", 10, "bold"))
+        self.tg_messages.tag_configure("action_hint", foreground="#4caf50", font=("Segoe UI", 9, "italic"))
+        
+        # Bottom panel - Actions for selected link
+        action_frame = ttk.LabelFrame(tg_tab, text="Quick Actions", padding=5)
+        action_frame.grid(row=2, column=0, columnspan=2, sticky="ew", pady=2)
+        
+        ttk.Label(action_frame, text="Selected Link:").grid(row=0, column=0, sticky="w", padx=2)
+        self.tg_selected_link = tk.StringVar()
+        link_entry = ttk.Entry(action_frame, textvariable=self.tg_selected_link, width=60)
+        link_entry.grid(row=0, column=1, sticky="we", padx=2)
+        
+        # Action buttons
+        btn_frame = ttk.Frame(action_frame)
+        btn_frame.grid(row=0, column=2, sticky="e", padx=5)
+        
+        ttk.Button(btn_frame, text="👁 View", command=lambda: self._tg_execute_action("view")).pack(side="left", padx=2)
+        ttk.Button(btn_frame, text="❤️ Like", command=lambda: self._tg_execute_action("like")).pack(side="left", padx=2)
+        ttk.Button(btn_frame, text="🔄 Retweet", command=lambda: self._tg_execute_action("retweet")).pack(side="left", padx=2)
+        ttk.Button(btn_frame, text="➕ Follow", command=lambda: self._tg_execute_action("follow")).pack(side="left", padx=2)
+        ttk.Button(btn_frame, text="💬 Comment", command=lambda: self._tg_execute_action("comment")).pack(side="left", padx=2)
+        ttk.Button(btn_frame, text="🎯 Use Preset", command=self._tg_use_preset).pack(side="left", padx=2)
+        
+        # Settings row
+        settings_frame = ttk.Frame(action_frame)
+        settings_frame.grid(row=1, column=0, columnspan=3, sticky="w", pady=2)
+        
+        ttk.Label(settings_frame, text="Accounts:").pack(side="left", padx=2)
+        self.tg_accounts_count = tk.IntVar(value=5)
+        ttk.Spinbox(settings_frame, from_=1, to=100, textvariable=self.tg_accounts_count, width=5).pack(side="left", padx=2)
+        
+        ttk.Label(settings_frame, text="Mode:").pack(side="left", padx=10)
+        self.tg_accounts_mode = tk.StringVar(value="random")
+        ttk.Combobox(settings_frame, textvariable=self.tg_accounts_mode, 
+                     values=["random", "sequential", "all"], width=10, state="readonly").pack(side="left", padx=2)
+        
+        ttk.Label(settings_frame, text="Delay (sec):").pack(side="left", padx=10)
+        self.tg_delay_min = tk.IntVar(value=5)
+        ttk.Spinbox(settings_frame, from_=1, to=60, textvariable=self.tg_delay_min, width=4).pack(side="left")
+        ttk.Label(settings_frame, text="-").pack(side="left")
+        self.tg_delay_max = tk.IntVar(value=30)
+        ttk.Spinbox(settings_frame, from_=1, to=120, textvariable=self.tg_delay_max, width=4).pack(side="left")
+        
+        # Store Telegram bot reference
+        self.tg_bot_manager = None
+        self.tg_current_chat_id = None
+        self.tg_messages_data: List = []
+    
+    def _build_presets_tab(self, notebook) -> None:
+        """Build presets/templates tab for automated actions"""
+        preset_tab = ttk.Frame(notebook, padding=10)
+        notebook.add(preset_tab, text="⚙️ Presets")
+        
+        # Left - Presets list
+        left_frame = ttk.LabelFrame(preset_tab, text="Action Presets", padding=5)
+        left_frame.grid(row=0, column=0, sticky="nsew", padx=5)
+        preset_tab.columnconfigure(0, weight=0)
+        preset_tab.columnconfigure(1, weight=1)
+        preset_tab.rowconfigure(0, weight=1)
+        
+        # Presets listbox
+        self.presets_list = tk.Listbox(left_frame, width=30, height=15, bg="#1e1e1e", fg="#ffffff")
+        self.presets_list.pack(fill="both", expand=True, pady=2)
+        self.presets_list.bind("<<ListboxSelect>>", self._on_preset_select)
+        
+        # Preset buttons
+        preset_btn_frame = ttk.Frame(left_frame)
+        preset_btn_frame.pack(fill="x", pady=2)
+        ttk.Button(preset_btn_frame, text="➕ New", command=self._new_preset).pack(side="left", padx=2)
+        ttk.Button(preset_btn_frame, text="📋 Duplicate", command=self._duplicate_preset).pack(side="left", padx=2)
+        ttk.Button(preset_btn_frame, text="🗑 Delete", command=self._delete_preset).pack(side="left", padx=2)
+        
+        # Right - Preset editor
+        right_frame = ttk.LabelFrame(preset_tab, text="Preset Settings", padding=10)
+        right_frame.grid(row=0, column=1, sticky="nsew", padx=5)
+        
+        row = 0
+        ttk.Label(right_frame, text="Name:").grid(row=row, column=0, sticky="w", pady=2)
+        self.preset_name = tk.StringVar()
+        ttk.Entry(right_frame, textvariable=self.preset_name, width=40).grid(row=row, column=1, sticky="we", pady=2)
+        
+        row += 1
+        self.preset_enabled = tk.BooleanVar(value=True)
+        ttk.Checkbutton(right_frame, text="Enabled", variable=self.preset_enabled).grid(row=row, column=0, columnspan=2, sticky="w", pady=2)
+        
+        row += 1
+        ttk.Label(right_frame, text="Link Pattern (regex):").grid(row=row, column=0, sticky="w", pady=2)
+        self.preset_pattern = tk.StringVar(value=r"(twitter\.com|x\.com)")
+        ttk.Entry(right_frame, textvariable=self.preset_pattern, width=40).grid(row=row, column=1, sticky="we", pady=2)
+        
+        row += 1
+        ttk.Label(right_frame, text="Keywords (comma-sep):").grid(row=row, column=0, sticky="w", pady=2)
+        self.preset_keywords = tk.StringVar()
+        ttk.Entry(right_frame, textvariable=self.preset_keywords, width=40).grid(row=row, column=1, sticky="we", pady=2)
+        
+        row += 1
+        ttk.Label(right_frame, text="Actions:").grid(row=row, column=0, sticky="nw", pady=2)
+        actions_frame = ttk.Frame(right_frame)
+        actions_frame.grid(row=row, column=1, sticky="w", pady=2)
+        
+        self.preset_action_view = tk.BooleanVar()
+        self.preset_action_like = tk.BooleanVar(value=True)
+        self.preset_action_retweet = tk.BooleanVar()
+        self.preset_action_follow = tk.BooleanVar()
+        self.preset_action_comment = tk.BooleanVar()
+        
+        ttk.Checkbutton(actions_frame, text="View", variable=self.preset_action_view).pack(side="left", padx=3)
+        ttk.Checkbutton(actions_frame, text="Like", variable=self.preset_action_like).pack(side="left", padx=3)
+        ttk.Checkbutton(actions_frame, text="Retweet", variable=self.preset_action_retweet).pack(side="left", padx=3)
+        ttk.Checkbutton(actions_frame, text="Follow", variable=self.preset_action_follow).pack(side="left", padx=3)
+        ttk.Checkbutton(actions_frame, text="Comment", variable=self.preset_action_comment).pack(side="left", padx=3)
+        
+        row += 1
+        ttk.Label(right_frame, text="Comment Templates:").grid(row=row, column=0, sticky="nw", pady=2)
+        self.preset_comments = tk.Text(right_frame, height=4, width=40)
+        self.preset_comments.grid(row=row, column=1, sticky="we", pady=2)
+        
+        row += 1
+        ttk.Label(right_frame, text="Accounts Count:").grid(row=row, column=0, sticky="w", pady=2)
+        self.preset_accounts = tk.IntVar(value=5)
+        ttk.Spinbox(right_frame, from_=1, to=100, textvariable=self.preset_accounts, width=10).grid(row=row, column=1, sticky="w", pady=2)
+        
+        row += 1
+        ttk.Label(right_frame, text="Accounts Mode:").grid(row=row, column=0, sticky="w", pady=2)
+        self.preset_mode = tk.StringVar(value="random")
+        ttk.Combobox(right_frame, textvariable=self.preset_mode, 
+                     values=["random", "sequential", "all"], width=15, state="readonly").grid(row=row, column=1, sticky="w", pady=2)
+        
+        row += 1
+        ttk.Label(right_frame, text="Delay (sec):").grid(row=row, column=0, sticky="w", pady=2)
+        delay_frame = ttk.Frame(right_frame)
+        delay_frame.grid(row=row, column=1, sticky="w", pady=2)
+        self.preset_delay_min = tk.IntVar(value=5)
+        self.preset_delay_max = tk.IntVar(value=30)
+        ttk.Spinbox(delay_frame, from_=1, to=60, textvariable=self.preset_delay_min, width=5).pack(side="left")
+        ttk.Label(delay_frame, text=" - ").pack(side="left")
+        ttk.Spinbox(delay_frame, from_=1, to=120, textvariable=self.preset_delay_max, width=5).pack(side="left")
+        
+        row += 1
+        ttk.Label(right_frame, text="Delay Between Accounts:").grid(row=row, column=0, sticky="w", pady=2)
+        self.preset_account_delay = tk.IntVar(value=2)
+        ttk.Spinbox(right_frame, from_=0, to=60, textvariable=self.preset_account_delay, width=10).grid(row=row, column=1, sticky="w", pady=2)
+        
+        row += 1
+        self.preset_auto_execute = tk.BooleanVar()
+        ttk.Checkbutton(right_frame, text="Auto-execute when link detected", 
+                        variable=self.preset_auto_execute).grid(row=row, column=0, columnspan=2, sticky="w", pady=5)
+        
+        row += 1
+        ttk.Label(right_frame, text="Execute After (sec):").grid(row=row, column=0, sticky="w", pady=2)
+        self.preset_execute_delay = tk.IntVar(value=0)
+        ttk.Spinbox(right_frame, from_=0, to=300, textvariable=self.preset_execute_delay, width=10).grid(row=row, column=1, sticky="w", pady=2)
+        
+        row += 1
+        ttk.Button(right_frame, text="💾 Save Preset", command=self._save_preset).grid(row=row, column=0, columnspan=2, pady=10)
+        
+        # Storage for presets
+        self.action_presets: Dict[str, dict] = {}
+        self._load_presets()
+    
+    def _tg_connect(self) -> None:
+        """Start/Stop Telegram bot"""
+        if self.tg_bot_manager and self.tg_bot_manager.is_running:
+            # Stop bot
+            self._tg_stop_bot()
+            return
+        
+        bot_token = self.tg_bot_token.get().strip()
+        
+        if not bot_token:
+            messagebox.showerror("Error", "Bot Token required.\nGet it from @BotFather in Telegram")
+            return
+        
+        self.tg_status.set("🟡 Starting...")
+        self._log("Starting Telegram bot...")
+        
+        def connect_job():
+            try:
+                import asyncio
+                from telegram_bot import get_bot_manager
+                
+                # Create new event loop for this thread
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                
+                self.tg_bot_manager = get_bot_manager()
+                
+                # Set callbacks
+                self.tg_bot_manager.on_new_message = self._tg_on_new_message
+                self.tg_bot_manager.on_connection_status = self._tg_on_status_change
+                
+                # Start bot
+                success = loop.run_until_complete(self.tg_bot_manager.start(bot_token))
+                
+                if success:
+                    self.root.after(0, lambda: self._tg_on_connected())
+                    # Keep loop running for polling
+                    loop.run_forever()
+                else:
+                    self.root.after(0, lambda: self.tg_status.set("🔴 Failed to start"))
+                    
+            except Exception as e:
+                self._log(f"Telegram bot error: {e}")
+                self.root.after(0, lambda: self.tg_status.set(f"🔴 Error: {str(e)[:30]}"))
+        
+        self.tg_bot_thread = threading.Thread(target=connect_job, daemon=True)
+        self.tg_bot_thread.start()
+    
+    def _tg_stop_bot(self) -> None:
+        """Stop the Telegram bot"""
+        if self.tg_bot_manager:
+            def stop_job():
+                try:
+                    import asyncio
+                    loop = asyncio.new_event_loop()
+                    asyncio.set_event_loop(loop)
+                    loop.run_until_complete(self.tg_bot_manager.stop())
+                except Exception as e:
+                    self._log(f"Stop bot error: {e}")
+            
+            threading.Thread(target=stop_job, daemon=True).start()
+        
+        self.tg_status.set("⚪ Not started")
+        self.tg_connect_btn.configure(text="▶ Start Bot")
+        self._log("Telegram bot stopped")
+    
+    def _tg_on_status_change(self, connected: bool, message: str) -> None:
+        """Handle bot status change"""
+        def update():
+            if connected:
+                self.tg_status.set(f"🟢 {message}")
+                self.tg_connect_btn.configure(text="⏹ Stop Bot")
+            else:
+                self.tg_status.set(f"🔴 {message}")
+                self.tg_connect_btn.configure(text="▶ Start Bot")
+        self.root.after(0, update)
+    
+    def _tg_on_connected(self) -> None:
+        """Handle successful bot start"""
+        self.tg_status.set("🟢 Bot running")
+        self.tg_connect_btn.configure(text="⏹ Stop Bot")
+        self._log("✓ Telegram bot started successfully")
+        self._log("ℹ️ Add this bot to groups/channels to monitor X.com links")
+    
+    def _tg_populate_chats(self) -> None:
+        """Populate chats list from bot manager"""
+        if not self.tg_bot_manager:
+            return
+        
+        self.tg_chats_list.delete(0, "end")
+        chats = self.tg_bot_manager.get_chats()
+        for chat in chats:
+            icon = "📢" if chat.type == "channel" else "👥" if chat.type in ["group", "supergroup"] else "👤"
+            name = chat.title[:25]
+            self.tg_chats_list.insert("end", f"{icon} {name}")
+    
+    def _tg_filter_chats(self) -> None:
+        """Filter chats by search query"""
+        if not self.tg_bot_manager:
+            return
+        
+        query = self.tg_chat_filter.get().lower()
+        self.tg_chats_list.delete(0, "end")
+        for chat in self.tg_bot_manager.get_chats():
+            if query in chat.title.lower():
+                icon = "📢" if chat.type == "channel" else "👥" if chat.type in ["group", "supergroup"] else "👤"
+                name = chat.title[:25]
+                self.tg_chats_list.insert("end", f"{icon} {name}")
+    
+    def _tg_on_chat_select(self, event) -> None:
+        """Handle chat selection"""
+        if not self.tg_bot_manager:
+            return
+        
+        sel = self.tg_chats_list.curselection()
+        if not sel:
+            return
+        
+        idx = sel[0]
+        chats = self.tg_bot_manager.get_chats()
+        if idx < len(chats):
+            chat = chats[idx]
+            self.tg_current_chat_id = chat.chat_id
+            self._tg_display_messages_for_chat(chat.chat_id)
+    
+    def _tg_display_messages_for_chat(self, chat_id: int) -> None:
+        """Display messages for selected chat"""
+        if not self.tg_bot_manager:
+            return
+        
+        self.tg_messages.configure(state="normal")
+        self.tg_messages.delete("1.0", "end")
+        
+        # Get messages for this chat
+        messages = [m for m in self.tg_bot_manager.messages if m.chat_id == chat_id]
+        
+        for msg in messages:
+            # Sender and time
+            time_str = msg.date.strftime("%H:%M") if msg.date else ""
+            self.tg_messages.insert("end", f"{msg.sender_name}", "sender")
+            self.tg_messages.insert("end", f"  {time_str}\n", "time")
+            
+            # Message text with link highlighting
+            text = msg.text or ""
+            if msg.x_links:
+                for link in msg.x_links:
+                    if link in text:
+                        parts = text.split(link, 1)
+                        self.tg_messages.insert("end", parts[0], "text")
+                        self.tg_messages.insert("end", link, "twitter_link")
+                        text = parts[1] if len(parts) > 1 else ""
+                self.tg_messages.insert("end", text, "text")
+                self.tg_messages.insert("end", "  [Click to select]\n", "action_hint")
+            else:
+                self.tg_messages.insert("end", text, "text")
+            
+            self.tg_messages.insert("end", "\n")
+        
+        self.tg_messages.configure(state="disabled")
+        self.tg_messages.see("end")
+        
+        # Bind click on links
+        self.tg_messages.tag_bind("twitter_link", "<Button-1>", self._tg_on_link_click_event)
+    
+    def _tg_on_link_click_event(self, event) -> None:
+        """Handle click on link in text widget"""
+        # Get text at click position
+        index = self.tg_messages.index(f"@{event.x},{event.y}")
+        # Get all tag ranges for twitter_link
+        for tag in self.tg_messages.tag_names(index):
+            if tag == "twitter_link":
+                # Get the word/range at this position
+                range_start = self.tg_messages.tag_prevrange("twitter_link", index + "+1c")
+                if range_start:
+                    link = self.tg_messages.get(range_start[0], range_start[1])
+                    self.tg_selected_link.set(link)
+                    self._log(f"Selected link: {link}")
+                break
+    
+    def _tg_on_new_message(self, message) -> None:
+        """Handle new message from Telegram bot"""
+        def update():
+            # Update chats list if new chat
+            self._tg_populate_chats()
+            
+            if message.x_links:
+                self._log(f"📱 New X.com link in {message.chat_title}: {message.x_links[0]}")
+                
+                # Check for auto-execute presets
+                for preset_id, preset in self.action_presets.items():
+                    if preset.get("enabled") and preset.get("auto_execute"):
+                        self._log(f"🎯 Auto-executing preset: {preset.get('name')}")
+                        self._execute_preset_on_link(message.x_links[0], preset)
+                        break
+            
+            # Refresh messages if current chat
+            if message.chat_id == self.tg_current_chat_id:
+                self._tg_display_messages_for_chat(message.chat_id)
+        
+        self.root.after(0, update)
+    
+    def _tg_execute_action(self, action: str) -> None:
+        """Execute action on selected link"""
+        link = self.tg_selected_link.get().strip()
+        if not link:
+            messagebox.showwarning("Warning", "No link selected")
+            return
+        
+        count = self.tg_accounts_count.get()
+        mode = self.tg_accounts_mode.get()
+        delay_min = self.tg_delay_min.get()
+        delay_max = self.tg_delay_max.get()
+        
+        self._log(f"Executing {action} on {link} with {count} accounts ({mode})")
+        
+        # Create task via API
+        def job():
+            try:
+                actions = []
+                if action == "view":
+                    actions.append({"type": "VIEW", "count": count})
+                elif action == "like":
+                    actions.append({"type": "LIKE", "count": count})
+                elif action == "retweet":
+                    actions.append({"type": "RETWEET", "count": count})
+                elif action == "follow":
+                    actions.append({"type": "FOLLOW", "count": count})
+                elif action == "comment":
+                    actions.append({"type": "COMMENT", "count": count})
+                
+                payload = {
+                    "url": link,
+                    "actions": actions,
+                    "batch_size": count,
+                    "wait": [delay_min, delay_max]
+                }
+                
+                resp = requests.post(f"{self.server_url.get()}/api/tasks", json=payload, timeout=5)
+                if resp.ok:
+                    self._log(f"✓ Task created: {action} on {link}")
+                else:
+                    self._log(f"✗ Failed to create task: {resp.text}")
+                    
+            except Exception as e:
+                self._log(f"✗ Error: {e}")
+        
+        self._run_bg(job)
+    
+    def _tg_use_preset(self) -> None:
+        """Apply preset to selected link"""
+        link = self.tg_selected_link.get().strip()
+        if not link:
+            messagebox.showwarning("Warning", "No link selected")
+            return
+        
+        # Show preset selection dialog
+        if not self.action_presets:
+            messagebox.showinfo("Info", "No presets defined. Create one in Presets tab.")
+            return
+        
+        # Simple selection dialog
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Select Preset")
+        dialog.geometry("300x200")
+        dialog.transient(self.root)
+        
+        ttk.Label(dialog, text="Select preset to apply:").pack(pady=10)
+        
+        preset_var = tk.StringVar()
+        preset_list = list(self.action_presets.keys())
+        combo = ttk.Combobox(dialog, textvariable=preset_var, values=preset_list, state="readonly")
+        combo.pack(pady=10)
+        if preset_list:
+            combo.current(0)
+        
+        def apply():
+            preset_id = preset_var.get()
+            if preset_id and preset_id in self.action_presets:
+                dialog.destroy()
+                self._execute_preset_on_link(link, self.action_presets[preset_id])
+        
+        ttk.Button(dialog, text="Apply", command=apply).pack(pady=10)
+    
+    def _execute_preset_on_link(self, link: str, preset: dict) -> None:
+        """Execute preset actions on a link"""
+        actions = []
+        if preset.get("actions"):
+            for action in preset["actions"]:
+                actions.append({"type": action.upper(), "count": preset.get("accounts_count", 5)})
+        
+        if not actions:
+            self._log("Preset has no actions defined")
+            return
+        
+        payload = {
+            "url": link,
+            "actions": actions,
+            "batch_size": preset.get("accounts_count", 5),
+            "wait": [preset.get("delay_min", 5), preset.get("delay_max", 30)]
+        }
+        
+        def job():
+            try:
+                resp = requests.post(f"{self.server_url.get()}/api/tasks", json=payload, timeout=5)
+                if resp.ok:
+                    self._log(f"✓ Preset '{preset.get('name')}' applied to {link}")
+                else:
+                    self._log(f"✗ Failed: {resp.text}")
+            except Exception as e:
+                self._log(f"✗ Error: {e}")
+        
+        self._run_bg(job)
+    
+    # Preset management methods
+    def _load_presets(self) -> None:
+        """Load presets from data.json"""
+        try:
+            data_path = Path(__file__).parent / "data.json"
+            if data_path.exists():
+                data = json.loads(data_path.read_text(encoding="utf-8"))
+                self.action_presets = data.get("presets", {})
+                self._refresh_presets_list()
+        except Exception as e:
+            self._log(f"Failed to load presets: {e}")
+    
+    def _save_presets(self) -> None:
+        """Save presets to data.json"""
+        try:
+            data_path = Path(__file__).parent / "data.json"
+            data = {}
+            if data_path.exists():
+                data = json.loads(data_path.read_text(encoding="utf-8"))
+            data["presets"] = self.action_presets
+            data_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        except Exception as e:
+            self._log(f"Failed to save presets: {e}")
+    
+    def _refresh_presets_list(self) -> None:
+        """Refresh presets listbox"""
+        self.presets_list.delete(0, "end")
+        for pid, preset in self.action_presets.items():
+            status = "✓" if preset.get("enabled", True) else "✗"
+            auto = "🔄" if preset.get("auto_execute", False) else ""
+            self.presets_list.insert("end", f"{status} {preset.get('name', pid)} {auto}")
+    
+    def _on_preset_select(self, event) -> None:
+        """Handle preset selection"""
+        sel = self.presets_list.curselection()
+        if not sel:
+            return
+        
+        idx = sel[0]
+        preset_ids = list(self.action_presets.keys())
+        if idx < len(preset_ids):
+            preset = self.action_presets[preset_ids[idx]]
+            self._load_preset_to_form(preset)
+    
+    def _load_preset_to_form(self, preset: dict) -> None:
+        """Load preset data into form"""
+        self.preset_name.set(preset.get("name", ""))
+        self.preset_enabled.set(preset.get("enabled", True))
+        self.preset_pattern.set(preset.get("link_pattern", ""))
+        self.preset_keywords.set(",".join(preset.get("keywords", [])))
+        
+        actions = preset.get("actions", [])
+        self.preset_action_view.set("view" in actions)
+        self.preset_action_like.set("like" in actions)
+        self.preset_action_retweet.set("retweet" in actions)
+        self.preset_action_follow.set("follow" in actions)
+        self.preset_action_comment.set("comment" in actions)
+        
+        self.preset_comments.delete("1.0", "end")
+        self.preset_comments.insert("1.0", "\n".join(preset.get("comment_templates", [])))
+        
+        self.preset_accounts.set(preset.get("accounts_count", 5))
+        self.preset_mode.set(preset.get("accounts_mode", "random"))
+        self.preset_delay_min.set(preset.get("delay_min", 5))
+        self.preset_delay_max.set(preset.get("delay_max", 30))
+        self.preset_account_delay.set(preset.get("delay_between_accounts", 2))
+        self.preset_auto_execute.set(preset.get("auto_execute", False))
+        self.preset_execute_delay.set(preset.get("execute_after_delay", 0))
+    
+    def _new_preset(self) -> None:
+        """Create new preset"""
+        import uuid
+        preset_id = str(uuid.uuid4())[:8]
+        self.action_presets[preset_id] = {
+            "id": preset_id,
+            "name": f"New Preset {len(self.action_presets) + 1}",
+            "enabled": True,
+            "link_pattern": r"(twitter\.com|x\.com)",
+            "keywords": [],
+            "actions": ["like"],
+            "comment_templates": [],
+            "accounts_count": 5,
+            "accounts_mode": "random",
+            "delay_min": 5,
+            "delay_max": 30,
+            "delay_between_accounts": 2,
+            "auto_execute": False,
+            "execute_after_delay": 0
+        }
+        self._save_presets()
+        self._refresh_presets_list()
+        self.presets_list.selection_clear(0, "end")
+        self.presets_list.selection_set("end")
+        self._load_preset_to_form(self.action_presets[preset_id])
+    
+    def _duplicate_preset(self) -> None:
+        """Duplicate selected preset"""
+        sel = self.presets_list.curselection()
+        if not sel:
+            return
+        
+        import uuid
+        idx = sel[0]
+        preset_ids = list(self.action_presets.keys())
+        if idx < len(preset_ids):
+            original = self.action_presets[preset_ids[idx]].copy()
+            new_id = str(uuid.uuid4())[:8]
+            original["id"] = new_id
+            original["name"] = original.get("name", "") + " (copy)"
+            self.action_presets[new_id] = original
+            self._save_presets()
+            self._refresh_presets_list()
+    
+    def _delete_preset(self) -> None:
+        """Delete selected preset"""
+        sel = self.presets_list.curselection()
+        if not sel:
+            return
+        
+        idx = sel[0]
+        preset_ids = list(self.action_presets.keys())
+        if idx < len(preset_ids):
+            del self.action_presets[preset_ids[idx]]
+            self._save_presets()
+            self._refresh_presets_list()
+    
+    def _save_preset(self) -> None:
+        """Save current preset form to storage"""
+        sel = self.presets_list.curselection()
+        if not sel:
+            messagebox.showwarning("Warning", "Select a preset first")
+            return
+        
+        idx = sel[0]
+        preset_ids = list(self.action_presets.keys())
+        if idx >= len(preset_ids):
+            return
+        
+        preset_id = preset_ids[idx]
+        
+        # Collect actions
+        actions = []
+        if self.preset_action_view.get(): actions.append("view")
+        if self.preset_action_like.get(): actions.append("like")
+        if self.preset_action_retweet.get(): actions.append("retweet")
+        if self.preset_action_follow.get(): actions.append("follow")
+        if self.preset_action_comment.get(): actions.append("comment")
+        
+        # Collect keywords
+        keywords = [k.strip() for k in self.preset_keywords.get().split(",") if k.strip()]
+        
+        # Collect comments
+        comments = [c.strip() for c in self.preset_comments.get("1.0", "end").strip().split("\n") if c.strip()]
+        
+        self.action_presets[preset_id] = {
+            "id": preset_id,
+            "name": self.preset_name.get(),
+            "enabled": self.preset_enabled.get(),
+            "link_pattern": self.preset_pattern.get(),
+            "keywords": keywords,
+            "actions": actions,
+            "comment_templates": comments,
+            "accounts_count": self.preset_accounts.get(),
+            "accounts_mode": self.preset_mode.get(),
+            "delay_min": self.preset_delay_min.get(),
+            "delay_max": self.preset_delay_max.get(),
+            "delay_between_accounts": self.preset_account_delay.get(),
+            "auto_execute": self.preset_auto_execute.get(),
+            "execute_after_delay": self.preset_execute_delay.get()
+        }
+        
+        self._save_presets()
+        self._refresh_presets_list()
+        self._log(f"✓ Preset '{self.preset_name.get()}' saved")
+
+    # ==================== END TELEGRAM ====================
     
     def _console_log(self, msg: str) -> None:
         """Log to console window"""

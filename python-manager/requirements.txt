@@ -5,3 +5,4 @@ requests==2.32.3
 python-dotenv==1.0.1
 websockets==14.1
 selenium==4.16.0
+python-telegram-bot==21.0

@@ -790,8 +790,415 @@
       "status": "active",
       "adspower_profile_id": "kyowi71",
       "profile_number": 111
+    },
+    "327517d8eb8bd9c386996a20c6af4dac091cb677bc95b34697c93581beb053ee": {
+      "account_hash": "327517d8eb8bd9c386996a20c6af4dac091cb677bc95b34697c93581beb053ee",
+      "nickname": "@weallknowUK_",
+      "status": "active",
+      "adspower_profile_id": "kyowi72",
+      "profile_number": 112
+    },
+    "3d299d34f8506bd4357d1b25638a60282abbc11700d8fa291ae09708a3c95da7": {
+      "account_hash": "3d299d34f8506bd4357d1b25638a60282abbc11700d8fa291ae09708a3c95da7",
+      "nickname": "kyowi73",
+      "status": "disabled",
+      "adspower_profile_id": "kyowi73",
+      "profile_number": 113
+    },
+    "b11039225109d136d873a9057e30bd3c9644b3ad5765c1d868a0377ca6cc65de": {
+      "account_hash": "b11039225109d136d873a9057e30bd3c9644b3ad5765c1d868a0377ca6cc65de",
+      "nickname": "kyowi74",
+      "status": "disabled",
+      "adspower_profile_id": "kyowi74",
+      "profile_number": 114
+    },
+    "01fb9d10ece0b7bfeb2635e01d27bb1c90617dbcbcac05625e6f2bb4313b4629": {
+      "account_hash": "01fb9d10ece0b7bfeb2635e01d27bb1c90617dbcbcac05625e6f2bb4313b4629",
+      "nickname": "kyowi75",
+      "status": "disabled",
+      "adspower_profile_id": "kyowi75",
+      "profile_number": 115
+    },
+    "218643b0d101e78401601e389d6369c3de9b3088b33d95eb2cb34f3d8ecc5e08": {
+      "account_hash": "218643b0d101e78401601e389d6369c3de9b3088b33d95eb2cb34f3d8ecc5e08",
+      "nickname": "@Arigato_1152",
+      "status": "active",
+      "adspower_profile_id": "kyowi76",
+      "profile_number": 116
+    },
+    "ebfb8887905ad5180356e5cc4b082063faa55e864cc2a115075235f7af4bd40a": {
+      "account_hash": "ebfb8887905ad5180356e5cc4b082063faa55e864cc2a115075235f7af4bd40a",
+      "nickname": "@BoyGhost8732",
+      "status": "active",
+      "adspower_profile_id": "kyowi77",
+      "profile_number": 117
+    },
+    "749754b9eeda4fc3868db32ea702198696408cbdac81112a0c04993c6760ad37": {
+      "account_hash": "749754b9eeda4fc3868db32ea702198696408cbdac81112a0c04993c6760ad37",
+      "nickname": "@sabage916",
+      "status": "active",
+      "adspower_profile_id": "kyowi78",
+      "profile_number": 118
+    },
+    "524b7ebd36d99a6c1767f23c6445b5a617e44e3e3d4837952163dad88cfe9b10": {
+      "account_hash": "524b7ebd36d99a6c1767f23c6445b5a617e44e3e3d4837952163dad88cfe9b10",
+      "nickname": "kyowi79",
+      "status": "disabled",
+      "adspower_profile_id": "kyowi79",
+      "profile_number": 119
+    },
+    "40a07fe31174642f053fe2f0a2001712f5c838d7bad706b4a88b97d9a056858c": {
+      "account_hash": "40a07fe31174642f053fe2f0a2001712f5c838d7bad706b4a88b97d9a056858c",
+      "nickname": "@NexiraDAEP",
+      "status": "active",
+      "adspower_profile_id": null,
+      "profile_number": null
+    },
+    "01dc5bf2e2559bcc72053672955d8ae0b4c4b14963ed44de549777a3f460d8c1": {
+      "account_hash": "01dc5bf2e2559bcc72053672955d8ae0b4c4b14963ed44de549777a3f460d8c1",
+      "nickname": "@_naima95",
+      "status": "active",
+      "adspower_profile_id": "kyowi7a",
+      "profile_number": 120
+    },
+    "12093650cffeb12e345a265d8ff53306403d72dcff83d61e03b42c19f1a69c1b": {
+      "account_hash": "12093650cffeb12e345a265d8ff53306403d72dcff83d61e03b42c19f1a69c1b",
+      "nickname": "@asri_anggita18",
+      "status": "active",
+      "adspower_profile_id": "kyowi7b",
+      "profile_number": 121
+    },
+    "9783bfdbf1ff5d98556c99c1bcf18dc467e0c631d8d69c16230837995e74ed0f": {
+      "account_hash": "9783bfdbf1ff5d98556c99c1bcf18dc467e0c631d8d69c16230837995e74ed0f",
+      "nickname": "@MutenkaGunkan",
+      "status": "active",
+      "adspower_profile_id": "kyowi7c",
+      "profile_number": 122
+    },
+    "aaecb9d2c94c41efd65f9b64a9cb1c74cb3336a068d04c61d8ef5259f0dd93f7": {
+      "account_hash": "aaecb9d2c94c41efd65f9b64a9cb1c74cb3336a068d04c61d8ef5259f0dd93f7",
+      "nickname": "kyowi7d",
+      "status": "disabled",
+      "adspower_profile_id": "kyowi7d",
+      "profile_number": 123
+    },
+    "6264b3b1a2236bb1c098fcf518159b5a78b6a18e8e67da14c411016241cfb51f": {
+      "account_hash": "6264b3b1a2236bb1c098fcf518159b5a78b6a18e8e67da14c411016241cfb51f",
+      "nickname": "@sabrinacryp",
+      "status": "active",
+      "adspower_profile_id": "kyowi7g",
+      "profile_number": 124
+    },
+    "0d061411313d5123799f0958783e1b6dd4f934705ddee64f4cb33eef0d94de20": {
+      "account_hash": "0d061411313d5123799f0958783e1b6dd4f934705ddee64f4cb33eef0d94de20",
+      "nickname": "kyowi7h",
+      "status": "disabled",
+      "adspower_profile_id": "kyowi7h",
+      "profile_number": 125
+    },
+    "2804f10e75130dad42dc61a5c6fe874453c5c25bb4c08ba3f99e4417a1174a38": {
+      "account_hash": "2804f10e75130dad42dc61a5c6fe874453c5c25bb4c08ba3f99e4417a1174a38",
+      "nickname": "@anna_sharp4253",
+      "status": "active",
+      "adspower_profile_id": "kyowi7j",
+      "profile_number": 126
+    },
+    "41c4da359dd487c4b7aedbd9106aa817b09f3bb8f72ce63cce076b8fc5e2e603": {
+      "account_hash": "41c4da359dd487c4b7aedbd9106aa817b09f3bb8f72ce63cce076b8fc5e2e603",
+      "nickname": "@Wallison_san",
+      "status": "active",
+      "adspower_profile_id": "kyowi7k",
+      "profile_number": 127
+    },
+    "990d692cb9fe61f21df6d6398352f23602143809c728217e880dc925528bf71b": {
+      "account_hash": "990d692cb9fe61f21df6d6398352f23602143809c728217e880dc925528bf71b",
+      "nickname": "kyowi7l",
+      "status": "disabled",
+      "adspower_profile_id": "kyowi7l",
+      "profile_number": 128
+    },
+    "584cda4d85014041125e3e797985a954967876409daf25646532ace2d082bfaa": {
+      "account_hash": "584cda4d85014041125e3e797985a954967876409daf25646532ace2d082bfaa",
+      "nickname": "kyowi7n",
+      "status": "disabled",
+      "adspower_profile_id": "kyowi7n",
+      "profile_number": 129
+    },
+    "f988ecb27a5fe4ea8b8def09fe08bf03b3313ea948467f814daf69d4c3e4001d": {
+      "account_hash": "f988ecb27a5fe4ea8b8def09fe08bf03b3313ea948467f814daf69d4c3e4001d",
+      "nickname": "kyowi7o",
+      "status": "disabled",
+      "adspower_profile_id": "kyowi7o",
+      "profile_number": 130
+    },
+    "60fa4082e3cc111a8a4eedb62002f7fded6ed877d7ee94414a544c4fceeda78b": {
+      "account_hash": "60fa4082e3cc111a8a4eedb62002f7fded6ed877d7ee94414a544c4fceeda78b",
+      "nickname": "@_timmydowds",
+      "status": "active",
+      "adspower_profile_id": "kyowi7p",
+      "profile_number": 131
+    },
+    "c5b560436993315d8f5c4e74f5a6635101e144efa7928c25d7c810ad69180056": {
+      "account_hash": "c5b560436993315d8f5c4e74f5a6635101e144efa7928c25d7c810ad69180056",
+      "nickname": "kyowi7q",
+      "status": "disabled",
+      "adspower_profile_id": "kyowi7q",
+      "profile_number": 132
+    },
+    "a748429cd525bf5112c903f3eaf36db672bcd0f6171e0f67ab7e830e9f6808c2": {
+      "account_hash": "a748429cd525bf5112c903f3eaf36db672bcd0f6171e0f67ab7e830e9f6808c2",
+      "nickname": "kyowi7r",
+      "status": "disabled",
+      "adspower_profile_id": "kyowi7r",
+      "profile_number": 133
     }
   },
-  "tasks": {},
-  "executions": {}
+  "tasks": {
+    "eba4fbba-be51-4eae-a4b8-ce3445d18a44": {
+      "id": "eba4fbba-be51-4eae-a4b8-ce3445d18a44",
+      "url": "https://x.com/FrinandaShaumi/status/2008538891616161905",
+      "actions": [
+        {
+          "type": "LIKE",
+          "count": 5,
+          "wait": null,
+          "selector": null
+        }
+      ],
+      "batch_size": 5,
+      "status": "pending",
+      "assigned_accounts": null
+    },
+    "a49bf7c4-8135-499e-bbc0-ef44a2dc797b": {
+      "id": "a49bf7c4-8135-499e-bbc0-ef44a2dc797b",
+      "url": "https://x.com/FrinandaShaumi/status/2008538891616161905",
+      "actions": [
+        {
+          "type": "VIEW",
+          "count": 5,
+          "wait": null,
+          "selector": null
+        }
+      ],
+      "batch_size": 5,
+      "status": "pending",
+      "assigned_accounts": null
+    },
+    "0de3fbad-1651-4640-a136-ce6e061b3b7d": {
+      "id": "0de3fbad-1651-4640-a136-ce6e061b3b7d",
+      "url": "https://x.com/FrinandaShaumi/status/2008538891616161905",
+      "actions": [
+        {
+          "type": "LIKE",
+          "count": 5,
+          "wait": null,
+          "selector": null
+        }
+      ],
+      "batch_size": 5,
+      "status": "pending",
+      "assigned_accounts": null
+    }
+  },
+  "executions": {
+    "108b6162-16ce-40d5-9dac-829e5f299023": {
+      "id": "108b6162-16ce-40d5-9dac-829e5f299023",
+      "task_id": "eba4fbba-be51-4eae-a4b8-ce3445d18a44",
+      "action_type": "LIKE",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Clicking [data-testid=\"like\"]",
+        "Click completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "93e6c20a-5af0-4725-9d37-7b1bcbc1dae3": {
+      "id": "93e6c20a-5af0-4725-9d37-7b1bcbc1dae3",
+      "task_id": "eba4fbba-be51-4eae-a4b8-ce3445d18a44",
+      "action_type": "LIKE",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Clicking [data-testid=\"like\"]",
+        "Click completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "22a20028-4d43-4fe9-b51e-985d1e764b78": {
+      "id": "22a20028-4d43-4fe9-b51e-985d1e764b78",
+      "task_id": "eba4fbba-be51-4eae-a4b8-ce3445d18a44",
+      "action_type": "LIKE",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Clicking [data-testid=\"like\"]",
+        "Click completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "509fc171-0c33-4a56-a2a8-becd75505281": {
+      "id": "509fc171-0c33-4a56-a2a8-becd75505281",
+      "task_id": "eba4fbba-be51-4eae-a4b8-ce3445d18a44",
+      "action_type": "LIKE",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Clicking [data-testid=\"like\"]",
+        "Click completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "b143ba76-9bc1-4ee7-8a0f-34ec7e83c325": {
+      "id": "b143ba76-9bc1-4ee7-8a0f-34ec7e83c325",
+      "task_id": "eba4fbba-be51-4eae-a4b8-ce3445d18a44",
+      "action_type": "LIKE",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "success",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL",
+        "Page loaded",
+        "Clicking [data-testid=\"like\"]",
+        "Click completed",
+        "Execution completed"
+      ],
+      "error": null
+    },
+    "0d90ae4c-ac07-4475-b9d3-f8f994ccd5e6": {
+      "id": "0d90ae4c-ac07-4475-b9d3-f8f994ccd5e6",
+      "task_id": "a49bf7c4-8135-499e-bbc0-ef44a2dc797b",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "a2b7ea4c-5b97-41c1-8697-2e4e30eaab4b": {
+      "id": "a2b7ea4c-5b97-41c1-8697-2e4e30eaab4b",
+      "task_id": "a49bf7c4-8135-499e-bbc0-ef44a2dc797b",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "a37dacba-ff41-48a7-ba42-b4d0d5417ff6": {
+      "id": "a37dacba-ff41-48a7-ba42-b4d0d5417ff6",
+      "task_id": "a49bf7c4-8135-499e-bbc0-ef44a2dc797b",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "bc99d1bc-0deb-4f93-ae89-50a83509edb1": {
+      "id": "bc99d1bc-0deb-4f93-ae89-50a83509edb1",
+      "task_id": "a49bf7c4-8135-499e-bbc0-ef44a2dc797b",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "79ba5b30-a0c6-47bd-aaca-624879a12bc8": {
+      "id": "79ba5b30-a0c6-47bd-aaca-624879a12bc8",
+      "task_id": "a49bf7c4-8135-499e-bbc0-ef44a2dc797b",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "b2244412-d692-4bc6-be80-e92c618b2097": {
+      "id": "b2244412-d692-4bc6-be80-e92c618b2097",
+      "task_id": "0de3fbad-1651-4640-a136-ce6e061b3b7d",
+      "action_type": "LIKE",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "6179a7aa-514c-44a9-afab-735a549664de": {
+      "id": "6179a7aa-514c-44a9-afab-735a549664de",
+      "task_id": "0de3fbad-1651-4640-a136-ce6e061b3b7d",
+      "action_type": "LIKE",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "d4ee767d-6a90-4c1e-bd7e-09ff0524ffec": {
+      "id": "d4ee767d-6a90-4c1e-bd7e-09ff0524ffec",
+      "task_id": "0de3fbad-1651-4640-a136-ce6e061b3b7d",
+      "action_type": "LIKE",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "99a163ab-41e8-4290-8d5f-ea869cfa08fc": {
+      "id": "99a163ab-41e8-4290-8d5f-ea869cfa08fc",
+      "task_id": "0de3fbad-1651-4640-a136-ce6e061b3b7d",
+      "action_type": "LIKE",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "2a045eb7-b97e-4eda-b693-4214fc926fba": {
+      "id": "2a045eb7-b97e-4eda-b693-4214fc926fba",
+      "task_id": "0de3fbad-1651-4640-a136-ce6e061b3b7d",
+      "action_type": "LIKE",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b"
+      ],
+      "error": null
+    }
+  }
 }

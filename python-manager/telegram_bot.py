@@ -1,0 +1,464 @@
+"""
+Telegram Bot Integration Module
+Uses python-telegram-bot library (simple Bot API, token only)
+"""
+import asyncio
+import logging
+import re
+import json
+import os
+from typing import Optional, Callable, List, Dict, Any
+from dataclasses import dataclass, field, asdict
+from datetime import datetime
+
+# python-telegram-bot library
+from telegram import Update, Bot, Message
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    MessageHandler,
+    filters,
+    ContextTypes,
+)
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class TelegramMessage:
+    """Represents a Telegram message"""
+    message_id: int
+    chat_id: int
+    chat_title: str
+    sender_name: str
+    text: str
+    date: datetime
+    x_links: List[str] = field(default_factory=list)
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "message_id": self.message_id,
+            "chat_id": self.chat_id,
+            "chat_title": self.chat_title,
+            "sender_name": self.sender_name,
+            "text": self.text,
+            "date": self.date.isoformat() if self.date else None,
+            "x_links": self.x_links
+        }
+
+
+@dataclass
+class ChatInfo:
+    """Represents a Telegram chat/group"""
+    chat_id: int
+    title: str
+    type: str  # 'private', 'group', 'supergroup', 'channel'
+    unread_count: int = 0
+    last_message: Optional[str] = None
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+class TelegramBotManager:
+    """
+    Manages Telegram bot connection and message monitoring.
+    Uses simple Bot API with token only (no phone number needed).
+    
+    IMPORTANT: Bot API limitations:
+    - Bot can only receive messages from chats where it's a member
+    - Bot needs to be added to groups/channels to monitor them
+    - Bot cannot read history before it was added
+    - Privacy mode: by default, bots only see messages with commands or @mentions
+      (admin can disable privacy mode in group settings)
+    """
+    
+    # Regex patterns for X.com/Twitter links
+    X_LINK_PATTERNS = [
+        r'https?://(?:www\.)?(?:twitter\.com|x\.com)/([a-zA-Z0-9_]+)(?:/status/(\d+))?',
+        r'(?:twitter\.com|x\.com)/([a-zA-Z0-9_]+)(?:/status/(\d+))?',
+    ]
+    
+    def __init__(self):
+        self.bot_token: Optional[str] = None
+        self.application: Optional[Application] = None
+        self.bot: Optional[Bot] = None
+        self.is_running = False
+        
+        # Callbacks for GUI updates
+        self.on_new_message: Optional[Callable[[TelegramMessage], None]] = None
+        self.on_connection_status: Optional[Callable[[bool, str], None]] = None
+        
+        # Store recent messages (limited buffer)
+        self.messages: List[TelegramMessage] = []
+        self.max_messages = 1000
+        
+        # Store known chats
+        self.chats: Dict[int, ChatInfo] = {}
+        
+        # Monitored chat IDs (empty = all)
+        self.monitored_chat_ids: List[int] = []
+        
+    def extract_x_links(self, text: str) -> List[str]:
+        """Extract X.com/Twitter links from text"""
+        if not text:
+            return []
+        
+        links = []
+        for pattern in self.X_LINK_PATTERNS:
+            matches = re.findall(pattern, text, re.IGNORECASE)
+            for match in matches:
+                if isinstance(match, tuple):
+                    username = match[0]
+                    status_id = match[1] if len(match) > 1 and match[1] else None
+                    if status_id:
+                        link = f"https://x.com/{username}/status/{status_id}"
+                    else:
+                        link = f"https://x.com/{username}"
+                    links.append(link)
+                else:
+                    links.append(f"https://x.com/{match}")
+        
+        # Remove duplicates while preserving order
+        seen = set()
+        unique_links = []
+        for link in links:
+            if link not in seen:
+                seen.add(link)
+                unique_links.append(link)
+        
+        return unique_links
+    
+    async def start(self, bot_token: str) -> bool:
+        """
+        Start the bot with the provided token.
+        
+        Args:
+            bot_token: Telegram Bot API token from @BotFather
+            
+        Returns:
+            True if started successfully, False otherwise
+        """
+        try:
+            self.bot_token = bot_token
+            
+            # Create application with custom settings
+            # Disable job_queue to avoid weak reference issues with Python 3.13
+            builder = Application.builder().token(bot_token)
+            builder = builder.concurrent_updates(False)
+            builder = builder.job_queue(None)  # Disable job queue (fixes weak reference error)
+            self.application = builder.build()
+            self.bot = self.application.bot
+            
+            # Test connection by getting bot info
+            bot_info = await self.bot.get_me()
+            logger.info(f"Connected as bot: @{bot_info.username} ({bot_info.first_name})")
+            
+            # Register handlers BEFORE initialize
+            self.application.add_handler(
+                MessageHandler(filters.TEXT & ~filters.COMMAND, self._handle_message)
+            )
+            self.application.add_handler(
+                MessageHandler(filters.PHOTO | filters.VIDEO | filters.Document.ALL, self._handle_media)
+            )
+            self.application.add_handler(
+                CommandHandler("start", self._handle_start)
+            )
+            self.application.add_handler(
+                CommandHandler("help", self._handle_help)
+            )
+            self.application.add_handler(
+                CommandHandler("chats", self._handle_chats)
+            )
+            self.application.add_handler(
+                CommandHandler("ping", self._handle_ping)
+            )
+            
+            # Initialize and start application
+            await self.application.initialize()
+            await self.application.start()
+            
+            # Start polling - use run_polling approach via updater
+            if self.application.updater:
+                await self.application.updater.start_polling(
+                    drop_pending_updates=True,
+                    allowed_updates=["message", "channel_post"]
+                )
+            
+            self.is_running = True
+            
+            if self.on_connection_status:
+                self.on_connection_status(True, f"Підключено як @{bot_info.username}")
+            
+            return True
+            
+        except Exception as e:
+            logger.error(f"Failed to start bot: {e}")
+            import traceback
+            traceback.print_exc()
+            if self.on_connection_status:
+                self.on_connection_status(False, f"Помилка: {str(e)}")
+            return False
+    
+    async def stop(self):
+        """Stop the bot"""
+        try:
+            if self.application:
+                if self.application.updater and self.application.updater.running:
+                    await self.application.updater.stop()
+                await self.application.stop()
+                await self.application.shutdown()
+            
+            self.is_running = False
+            self.application = None
+            self.bot = None
+            
+            if self.on_connection_status:
+                self.on_connection_status(False, "Відключено")
+                
+        except Exception as e:
+            logger.error(f"Error stopping bot: {e}")
+    
+    async def _handle_start(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Handle /start command"""
+        await update.message.reply_text(
+            "👋 Привіт! Я бот для моніторингу X.com посилань.\n\n"
+            "📌 Додайте мене в групу або канал, щоб я міг відстежувати посилання.\n\n"
+            "Команди:\n"
+            "/ping - Дізнатись ID чату\n"
+            "/chats - Список чатів де я є\n"
+            "/help - Допомога"
+        )
+    
+    async def _handle_help(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Handle /help command"""
+        await update.message.reply_text(
+            "🔍 Я автоматично знаходжу посилання на X.com/Twitter у повідомленнях.\n\n"
+            "📋 Команди:\n"
+            "/ping - Показати ID поточного чату\n"
+            "/chats - Список всіх відомих чатів\n"
+            "/help - Ця допомога\n\n"
+            "⚙️ Як налаштувати:\n"
+            "1. Додайте мене в групу/канал як адміністратора\n"
+            "2. Вимкніть Privacy Mode (Settings → Bot Settings)\n"
+            "3. Я почну відстежувати всі повідомлення\n\n"
+            "📊 Всі знайдені посилання відображаються в GUI додатку."
+        )
+    
+    async def _handle_chats(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Handle /chats command"""
+        if not self.chats:
+            await update.message.reply_text("📭 Поки що немає відомих чатів.")
+            return
+        
+        text = "📋 Відомі чати:\n\n"
+        for chat_id, chat_info in self.chats.items():
+            text += f"• {chat_info.title} ({chat_info.type})\n"
+            text += f"  ID: `{chat_id}`\n"
+        
+        await update.message.reply_text(text, parse_mode="Markdown")
+    
+    async def _handle_ping(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Handle /ping command - returns chat ID for identification"""
+        message = update.message or update.channel_post
+        if not message:
+            return
+        
+        chat = message.chat
+        chat_type = chat.type
+        chat_title = chat.title or chat.first_name or f"Chat {chat.id}"
+        
+        # Update chat info
+        if chat.id not in self.chats:
+            self.chats[chat.id] = ChatInfo(
+                chat_id=chat.id,
+                title=chat_title,
+                type=chat_type
+            )
+        
+        # Build response
+        response = (
+            f"🏓 **Pong!**\n\n"
+            f"📍 **Інформація про чат:**\n"
+            f"• Назва: {chat_title}\n"
+            f"• ID: `{chat.id}`\n"
+            f"• Тип: {chat_type}\n"
+        )
+        
+        if message.from_user:
+            user = message.from_user
+            response += (
+                f"\n👤 **Відправник:**\n"
+                f"• Ім'я: {user.full_name}\n"
+                f"• Username: @{user.username or 'немає'}\n"
+                f"• User ID: `{user.id}`\n"
+            )
+        
+        response += (
+            f"\n💡 Використовуйте Chat ID `{chat.id}` в налаштуваннях GUI "
+            f"для моніторингу цього чату."
+        )
+        
+        await message.reply_text(response, parse_mode="Markdown")
+    
+    async def _handle_message(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Handle incoming text messages"""
+        message = update.message or update.channel_post
+        if not message:
+            return
+        
+        # Update chat info
+        chat = message.chat
+        if chat.id not in self.chats:
+            self.chats[chat.id] = ChatInfo(
+                chat_id=chat.id,
+                title=chat.title or chat.first_name or f"Chat {chat.id}",
+                type=chat.type
+            )
+        
+        # Check if we should monitor this chat
+        if self.monitored_chat_ids and chat.id not in self.monitored_chat_ids:
+            return
+        
+        # Extract X.com links
+        text = message.text or ""
+        x_links = self.extract_x_links(text)
+        
+        # Create message object
+        sender_name = ""
+        if message.from_user:
+            sender_name = message.from_user.full_name or message.from_user.username or "Unknown"
+        elif message.sender_chat:
+            sender_name = message.sender_chat.title or "Channel"
+        
+        tg_message = TelegramMessage(
+            message_id=message.message_id,
+            chat_id=chat.id,
+            chat_title=self.chats[chat.id].title,
+            sender_name=sender_name,
+            text=text,
+            date=message.date,
+            x_links=x_links
+        )
+        
+        # Store message
+        self.messages.append(tg_message)
+        if len(self.messages) > self.max_messages:
+            self.messages = self.messages[-self.max_messages:]
+        
+        # Notify GUI
+        if self.on_new_message:
+            self.on_new_message(tg_message)
+        
+        # Log if has X links
+        if x_links:
+            logger.info(f"Found {len(x_links)} X.com links in message from {sender_name}")
+    
+    async def _handle_media(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Handle media messages (check captions for links)"""
+        message = update.message or update.channel_post
+        if not message:
+            return
+        
+        # Check caption for links
+        caption = message.caption or ""
+        if caption:
+            x_links = self.extract_x_links(caption)
+            if x_links:
+                # Update chat info
+                chat = message.chat
+                if chat.id not in self.chats:
+                    self.chats[chat.id] = ChatInfo(
+                        chat_id=chat.id,
+                        title=chat.title or chat.first_name or f"Chat {chat.id}",
+                        type=chat.type
+                    )
+                
+                sender_name = ""
+                if message.from_user:
+                    sender_name = message.from_user.full_name or message.from_user.username or "Unknown"
+                
+                tg_message = TelegramMessage(
+                    message_id=message.message_id,
+                    chat_id=chat.id,
+                    chat_title=self.chats[chat.id].title,
+                    sender_name=sender_name,
+                    text=f"[Media] {caption}",
+                    date=message.date,
+                    x_links=x_links
+                )
+                
+                self.messages.append(tg_message)
+                if len(self.messages) > self.max_messages:
+                    self.messages = self.messages[-self.max_messages:]
+                
+                if self.on_new_message:
+                    self.on_new_message(tg_message)
+    
+    def get_messages_with_links(self, chat_id: Optional[int] = None) -> List[TelegramMessage]:
+        """Get messages that contain X.com links"""
+        messages = [m for m in self.messages if m.x_links]
+        if chat_id is not None:
+            messages = [m for m in messages if m.chat_id == chat_id]
+        return messages
+    
+    def get_all_links(self, chat_id: Optional[int] = None) -> List[str]:
+        """Get all unique X.com links from messages"""
+        all_links = []
+        for message in self.messages:
+            if chat_id is not None and message.chat_id != chat_id:
+                continue
+            all_links.extend(message.x_links)
+        
+        # Remove duplicates
+        seen = set()
+        unique_links = []
+        for link in all_links:
+            if link not in seen:
+                seen.add(link)
+                unique_links.append(link)
+        
+        return unique_links
+    
+    def set_monitored_chats(self, chat_ids: List[int]):
+        """Set which chats to monitor (empty = all)"""
+        self.monitored_chat_ids = chat_ids
+    
+    def get_chats(self) -> List[ChatInfo]:
+        """Get list of known chats"""
+        return list(self.chats.values())
+    
+    async def send_message(self, chat_id: int, text: str) -> bool:
+        """Send a message to a chat"""
+        try:
+            if not self.bot:
+                return False
+            await self.bot.send_message(chat_id=chat_id, text=text)
+            return True
+        except Exception as e:
+            logger.error(f"Failed to send message: {e}")
+            return False
+
+
+# Global instance
+_bot_manager: Optional[TelegramBotManager] = None
+
+
+def get_bot_manager() -> TelegramBotManager:
+    """Get or create the global bot manager instance"""
+    global _bot_manager
+    if _bot_manager is None:
+        _bot_manager = TelegramBotManager()
+    return _bot_manager
+
+
+async def start_bot(bot_token: str) -> bool:
+    """Start the Telegram bot"""
+    manager = get_bot_manager()
+    return await manager.start(bot_token)
+
+
+async def stop_bot():
+    """Stop the Telegram bot"""
+    manager = get_bot_manager()
+    await manager.stop()
