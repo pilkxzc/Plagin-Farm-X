@@ -39,6 +39,9 @@ adspower_url = os.getenv("ADSPOWER_API_URL", "http://local.adspower.net:50325")
 adspower_key = os.getenv("ADSPOWER_API_KEY", "")
 ads_client = AdsPowerClient(adspower_url, adspower_key) if adspower_key else None
 
+# Optional Chrome extension path to auto-load on start (unpacked)
+extension_path = os.getenv("EXTENSION_PATH")
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -196,6 +199,19 @@ async def broadcast_log(message: str) -> None:
     global _gui_app
     if _gui_app:
         _gui_app._console_log(message)
+
+    # Fan-out to WebSocket log clients
+    stale: List[WebSocket] = []
+    for ws in list(state.log_clients):
+        try:
+            await ws.send_json({"type": "log", "message": message})
+        except Exception:
+            stale.append(ws)
+
+    # Drop disconnected clients
+    for ws in stale:
+        with suppress(ValueError):
+            state.log_clients.remove(ws)
 
 
 def sort_profiles(profiles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -495,7 +511,25 @@ async def _sync_profiles_background():
             msg = "  ▶ Opening browser (visible)..."
             logger.info(msg)
             await broadcast_log(msg)
-            start_result = ads_client.start_profile(user_id, open_tabs=1, visible=True)
+            start_result = None
+            # Try API v2 with --load-extension if configured
+            if extension_path:
+                try:
+                    paths = []
+                    for part in [p.strip() for p in extension_path.replace(',', ';').split(';') if p.strip()]:
+                        if os.path.isdir(part):
+                            paths.append(part)
+                    ext_arg = ",".join(paths) if paths else None
+                    launch_args = [f"--load-extension={ext_arg}"] if ext_arg else None
+                    start_result = ads_client.start_profile_v2(user_id, launch_args=launch_args, open_tabs=1, visible=True)
+                    if start_result and launch_args:
+                        msg2 = f"  ✓ Started via API v2 with extension(s): {ext_arg}"
+                        logger.info(msg2)
+                        await broadcast_log(msg2)
+                except Exception as _:
+                    pass
+            if not start_result:
+                start_result = ads_client.start_profile(user_id, open_tabs=1, visible=True)
             if not start_result:
                 msg = f"  ✗ Skipped - browser updating or unavailable"
                 logger.warning(msg)
@@ -513,14 +547,25 @@ async def _sync_profiles_background():
             await broadcast_log(msg)
             await asyncio.sleep(5)
 
-            # Open X home so CDP can read nickname
-            with suppress(Exception):
-                opened = ads_client.open_url("https://x.com/home", debug_port=debug_port)
-                logger.info(f"  ↪ Opened X home: {opened}")
-            
-            # TODO: Extract nickname/hash from extension via Chrome DevTools Protocol
-            # For now, use profile name as nickname
-            nickname = name
+            # Extract nickname using Selenium (navigates to x.com/settings/profile)
+            msg = "  🔍 Extracting Twitter nickname via Selenium..."
+            logger.info(msg)
+            await broadcast_log(msg)
+            nickname = ads_client.extract_twitter_nickname_selenium(user_id, start_result)
+            if not nickname:
+                msg = "  ⚠ Selenium failed, trying CDP..."
+                logger.warning(msg)
+                await broadcast_log(msg)
+                nickname = ads_client.extract_twitter_nickname(user_id, debug_port=debug_port)
+            if not nickname:
+                nickname = name
+                msg = f"  ℹ Using profile name: {nickname}"
+                logger.info(msg)
+                await broadcast_log(msg)
+            else:
+                msg = f"  ✓ Found Twitter nickname: {nickname}"
+                logger.info(msg)
+                await broadcast_log(msg)
             account_hash = hashlib.sha256(nickname.lower().encode()).hexdigest()
             
             async with state.lock:
@@ -654,12 +699,12 @@ class GuiApp:
         global _gui_app
         _gui_app = self
         
-        # Console window (separate)
-        self.console_window = self._create_console_window()
+        # Console widget (embedded tab)
         self.console_text = None
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=4)
 
         self._build_ui()
+        self._connect_log_ws()
         self._schedule_status()
 
     def _build_ui(self) -> None:
@@ -768,14 +813,41 @@ class GuiApp:
             agents_tab.rowconfigure(1, weight=1)
             agents_tab.columnconfigure(0, weight=1)
 
-        # Logs tab
+        # Logs tab (manager logs)
         log_tab = ttk.Frame(notebook, padding=10)
         notebook.add(log_tab, text="Logs")
-        self.log_box = tk.Text(log_tab, height=18, width=90, state="disabled") if tk else None
+        self.log_box = tk.Text(
+            log_tab,
+            height=18,
+            width=90,
+            state="disabled",
+            bg="#0b0b0b",
+            fg="#00ff66",
+            insertbackground="#00ff66",
+            font=("Courier New", 9)
+        ) if tk else None
         if self.log_box:
             self.log_box.grid(row=0, column=0, sticky="nsew")
             log_tab.rowconfigure(0, weight=1)
             log_tab.columnconfigure(0, weight=1)
+
+        # Console tab (server stream via WS)
+        console_tab = ttk.Frame(notebook, padding=10)
+        notebook.add(console_tab, text="Console")
+        self.console_text = scrolledtext.ScrolledText(
+            console_tab,
+            height=18,
+            width=100,
+            bg="#0b0b0b",
+            fg="#00ff66",
+            insertbackground="#00ff66",
+            font=("Courier New", 9),
+            state="disabled"
+        ) if tk else None
+        if self.console_text:
+            self.console_text.grid(row=0, column=0, sticky="nsew")
+            console_tab.rowconfigure(0, weight=1)
+            console_tab.columnconfigure(0, weight=1)
 
         # AdsPower Profiles tab
         ads_tab = ttk.Frame(notebook, padding=10)
@@ -826,10 +898,14 @@ class GuiApp:
     def _log(self, msg: str) -> None:
         if not self.log_box:
             return
-        self.log_box.configure(state="normal")
-        self.log_box.insert("end", msg + "\n")
-        self.log_box.see("end")
-        self.log_box.configure(state="disabled")
+        def _append():
+            self.log_box.configure(state="normal")
+            self.log_box.insert("end", msg + "\n")
+            self.log_box.see("end")
+            self.log_box.configure(state="disabled")
+
+        # Ensure thread-safe UI updates
+        self.root.after(0, _append)
 
     def _run_bg(self, fn, *args, **kwargs):
         self.executor.submit(fn, *args, **kwargs)
@@ -1178,7 +1254,22 @@ class GuiApp:
                     self._log("  ▶ Opening browser (visible)...")
                     self.root.update()
                     
-                    start_result = ads_client.start_profile(user_id, open_tabs=1, visible=True)
+                    start_result = None
+                    if extension_path:
+                        try:
+                            paths = []
+                            for part in [p.strip() for p in extension_path.replace(',', ';').split(';') if p.strip()]:
+                                if os.path.isdir(part):
+                                    paths.append(part)
+                            ext_arg = ",".join(paths) if paths else None
+                            launch_args = [f"--load-extension={ext_arg}"] if ext_arg else None
+                            start_result = ads_client.start_profile_v2(user_id, launch_args=launch_args, open_tabs=1, visible=True)
+                            if start_result and launch_args:
+                                self._log(f"  ✓ Started via API v2 with extension(s): {ext_arg}")
+                        except Exception as _:
+                            pass
+                    if not start_result:
+                        start_result = ads_client.start_profile(user_id, open_tabs=1, visible=True)
                     if not start_result:
                         self._log("  ✗ Skipped - browser unavailable")
                         skipped.append({"user_id": user_id, "name": name, "reason": "browser_unavailable"})
@@ -1194,20 +1285,13 @@ class GuiApp:
                         import time
                         time.sleep(1)
 
-                    opened = ads_client.open_url("https://x.com/home", debug_port=debug_port)
-                    self._log(f"  ↪ Opened X home: {opened}")
-                    
-                    # Install our extension
-                    self._log("  📦 Installing extension...")
-                    ext_ok = ads_client.install_extension(user_id, debug_port=debug_port)
-                    if ext_ok:
-                        self._log("  ✓ Extension installed")
-                    else:
-                        self._log("  ℹ Extension install skipped")
-                    
-                    # Extract Twitter nickname from browser
-                    self._log("  🔍 Extracting Twitter nickname...")
-                    nickname = ads_client.extract_twitter_nickname(user_id, debug_port=debug_port)
+                    # Extract Twitter nickname via Selenium (navigates to x.com/settings/profile)
+                    self._log("  🔍 Extracting Twitter nickname via Selenium...")
+                    self.root.update()
+                    nickname = ads_client.extract_twitter_nickname_selenium(user_id, start_result)
+                    if not nickname:
+                        self._log("  ⚠ Selenium failed, trying CDP...")
+                        nickname = ads_client.extract_twitter_nickname(user_id, debug_port=debug_port)
                     
                     if not nickname:
                         self._log(f"  ℹ Could not extract nickname, using profile name")
@@ -1256,96 +1340,36 @@ class GuiApp:
         thread = threading.Thread(target=job, daemon=False)
         thread.start()
     
-    def _create_console_window(self) -> "tk.Toplevel":
-        """Create a separate console window for all logs"""
-        console = tk.Toplevel(self.root)
-        console.title("Console - Plagin Farm X")
-        console.geometry("1000x400")
-        
-        # Create scrolled text widget with black background
-        self.console_text = scrolledtext.ScrolledText(
-            console,
-            height=20,
-            width=120,
-            bg="black",
-            fg="lime",
-            font=("Courier New", 9),
-            state="disabled"
-        )
-        self.console_text.pack(fill="both", expand=True, padx=5, pady=5)
-        
-        # Add button frame for copy
-        btn_frame = ttk.Frame(console)
-        btn_frame.pack(fill="x", padx=5, pady=2)
-        ttk.Button(btn_frame, text="Copy All", command=self._copy_console).pack(side="left", padx=2)
-        ttk.Button(btn_frame, text="Clear", command=self._clear_console).pack(side="left", padx=2)
-        ttk.Button(btn_frame, text="Save to File", command=self._save_console).pack(side="left", padx=2)
-        
-        # Connect to server logs via WebSocket
-        self._connect_log_ws()
-        
-        return console
-    
     def _connect_log_ws(self) -> None:
-        """Connect to server logs WebSocket - simplified approach"""
-        def connect():
-            import socket
+        """Connect to server logs WebSocket using websockets client with auto-reconnect."""
+        def run_ws():
+            import asyncio
             import json
             import time
-            
+            import websockets
+
+            async def listen_once():
+                uri = "ws://localhost:8000/ws/logs"
+                async with websockets.connect(uri, ping_interval=None) as ws:
+                    self._console_log("✓ Connected to server logs")
+                    while True:
+                        msg = await ws.recv()
+                        try:
+                            data = json.loads(msg)
+                            if isinstance(data, dict) and data.get("type") == "log":
+                                self._console_log(data.get("message", ""))
+                        except Exception:
+                            # fallback: raw text
+                            self._console_log(str(msg))
+
             while True:
                 try:
-                    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                    sock.connect(("localhost", 8000))
-                    
-                    # Send WebSocket upgrade request
-                    request = (
-                        "GET /ws/logs HTTP/1.1\r\n"
-                        "Host: localhost:8000\r\n"
-                        "Upgrade: websocket\r\n"
-                        "Connection: Upgrade\r\n"
-                        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
-                        "Sec-WebSocket-Version: 13\r\n"
-                        "\r\n"
-                    )
-                    sock.sendall(request.encode())
-                    
-                    # Read response header
-                    response = sock.recv(4096).decode()
-                    if "101" not in response:
-                        self._console_log("✗ WebSocket handshake failed")
-                        time.sleep(2)
-                        continue
-                    
-                    self._console_log("✓ Connected to server logs")
-                    
-                    # Keep connection alive and receive messages
-                    while True:
-                        try:
-                            data = sock.recv(4096)
-                            if not data:
-                                break
-                            # Simple text extraction from WebSocket frames
-                            text = data.decode(errors="ignore")
-                            if text and "{" in text:
-                                try:
-                                    msg = json.loads(text[text.find("{"):text.rfind("}")+1])
-                                    if msg.get("type") == "log":
-                                        self._console_log(msg.get("message", ""))
-                                except:
-                                    pass
-                        except:
-                            break
-                    
-                    sock.close()
-                    self._console_log("✗ Server connection lost, reconnecting...")
-                    time.sleep(2)
+                    asyncio.run(listen_once())
                 except Exception as e:
-                    self._console_log(f"✗ Connection error: {e}, retrying...")
+                    self._console_log(f"✗ Log WS error: {e}, retrying...")
                     time.sleep(2)
-        
-        thread = threading.Thread(target=connect, daemon=True)
-        thread.start()
+
+        threading.Thread(target=run_ws, daemon=True).start()
     
     def _copy_console(self) -> None:
         """Copy all console text to clipboard"""
@@ -1407,10 +1431,6 @@ if __name__ == "__main__":
         logging.getLogger("manager").addHandler(handler)
         logging.getLogger("adspower").addHandler(handler)
         logging.getLogger("uvicorn").addHandler(handler)
-        
-        # Show console window on top
-        gui_app.console_window.lift()
-        gui_app.console_window.focus()
         
         server_thread = threading.Thread(target=run_server_blocking, daemon=True)
         server_thread.start()

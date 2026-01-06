@@ -97,6 +97,22 @@ class AdsPowerClient:
             return data.get("data")
         return None
 
+    def start_profile_v2(self, profile_id: str, launch_args: Optional[List[str]] = None, open_tabs: int = 1, visible: bool = True) -> Optional[Dict[str, Any]]:
+        """
+        Open browser profile via API v2 with optional Chrome launch args (e.g. --load-extension=<path>)
+        """
+        payload: Dict[str, Any] = {"profile_id": profile_id, "headless": 0 if visible else 1}
+        if open_tabs is not None:
+            payload["open_tabs"] = open_tabs
+        if launch_args:
+            payload["launch_args"] = launch_args
+
+        data = self._request("POST", "/api/v2/browser-profile/start", json=payload)
+        if data.get("code") == 0:
+            return data.get("data")
+        logger.debug(f"API v2 start failed: {data}")
+        return None
+
     def stop_profile(self, user_id: str) -> bool:
         """Close browser profile"""
         data = self._request("GET", "/api/v1/browser/stop", params={"user_id": user_id})
@@ -108,6 +124,13 @@ class AdsPowerClient:
         if data.get("code") == 0:
             return data.get("data")
         return None
+
+    def get_or_start_profile(self, user_id: str, open_tabs: int = 1, visible: bool = True) -> Optional[Dict[str, Any]]:
+        """Return active profile data if running; otherwise start it and return start data."""
+        active = self.check_profile_status(user_id)
+        if active:
+            return active
+        return self.start_profile(user_id, open_tabs=open_tabs, visible=visible)
 
     def create_profile(self, name: str, group_id: Optional[str] = None, **kwargs) -> Optional[str]:
         """
@@ -131,7 +154,7 @@ class AdsPowerClient:
         data = self._request("POST", "/api/v1/user/update", json=payload)
         return data.get("code") == 0
     
-    def install_extension(self, user_id: str, debug_port: Optional[int] = None) -> bool:
+    def install_extension(self, user_id: str, debug_port: Optional[int] = None, retries: int = 3) -> bool:
         """
         Install our Chrome extension to browser profile via CDP
         Returns: True if successful
@@ -158,74 +181,86 @@ class AdsPowerClient:
             if not debug_port:
                 logger.debug(f"Could not find debug port for {user_id}")
                 return False
-            
-            async def enable_extension():
+
+            import requests as req
+
+            async def enable_extension_once() -> bool:
                 try:
-                    # Get list of open pages
-                    import requests as req
                     ws_list_url = f"http://localhost:{debug_port}/json/list"
                     response = req.get(ws_list_url, timeout=5)
-                    
                     if not response.ok:
                         return False
-                    
+
                     pages = response.json()
                     if not pages:
                         return False
-                    
-                    target = pages[0]
+
+                    # Prefer a normal page target
+                    target = next((p for p in pages if p.get("type") == "page"), pages[0])
                     ws_debug = target.get("webSocketDebuggerUrl")
-                    
                     if not ws_debug:
                         return False
-                    
+
                     async with websockets.connect(ws_debug, ping_interval=None) as ws:
-                        # Send command to find and enable our extension
                         msg_id = 1
+
+                        # Enable Page domain and navigate to chrome://extensions to toggle via UI
+                        await ws.send(json.dumps({"id": msg_id, "method": "Page.enable", "params": {}}))
+                        await ws.send(json.dumps({"id": msg_id + 1, "method": "Page.navigate", "params": {"url": "chrome://extensions/"}}))
+                        with suppress(asyncio.TimeoutError):
+                            await asyncio.wait_for(ws.recv(), timeout=2)
+                        await asyncio.sleep(1.5)
+
+                        # Attempt to click the enable toggle via shadow DOM
                         await ws.send(json.dumps({
-                            "id": msg_id,
+                            "id": msg_id + 2,
                             "method": "Runtime.evaluate",
                             "params": {
                                 "expression": """
-                                (async function() {
-                                    return new Promise((resolve) => {
-                                        chrome.management.getAll(function(extensions) {
-                                            extensions.forEach(ext => {
-                                                if (ext.name.includes('Plagin Farm') || ext.name.includes('Plugin Farm')) {
-                                                    chrome.management.setEnabled(ext.id, true);
-                                                }
-                                            });
-                                            resolve(true);
-                                        });
+                                (() => {
+                                    const wanted = ['plagin', 'plugin'];
+                                    const items = document.querySelectorAll('extensions-item');
+                                    let enabled = false;
+                                    items.forEach(item => {
+                                        const root = item.shadowRoot;
+                                        if (!root) return;
+                                        const nameEl = root.querySelector('#name');
+                                        const name = (nameEl?.innerText || '').toLowerCase();
+                                        if (!wanted.some(w => name.includes(w))) return;
+                                        const toggle = root.querySelector('#enableToggle input[type="checkbox"]');
+                                        if (toggle && !toggle.checked) {
+                                            toggle.click();
+                                            enabled = true;
+                                        } else if (toggle && toggle.checked) {
+                                            enabled = true;
+                                        }
                                     });
-                                })()
+                                    return enabled;
+                                })();
                                 """
                             }
                         }))
-                        
-                        # Wait for response
+
                         response = await asyncio.wait_for(ws.recv(), timeout=5)
                         result = json.loads(response)
-                        
-                        return result.get("result", {}).get("value", False)
-                
+                        return bool(result.get("result", {}).get("value"))
                 except Exception as e:
                     logger.debug(f"Extension enable error: {e}")
                     return False
-            
-            # Run async installation
+
+            # Run async installation with retries
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             try:
-                success = loop.run_until_complete(asyncio.wait_for(enable_extension(), timeout=10))
-                if success:
-                    logger.info(f"Extension enabled for profile {user_id}")
-                return success
-            except asyncio.TimeoutError:
-                logger.debug(f"Extension enable timeout for {user_id}")
-                return False
-            except Exception as e:
-                logger.debug(f"Extension enable failed for {user_id}: {e}")
+                for attempt in range(retries):
+                    try:
+                        success = loop.run_until_complete(asyncio.wait_for(enable_extension_once(), timeout=10))
+                        if success:
+                            logger.info(f"Extension enabled for profile {user_id} (attempt {attempt+1})")
+                            return True
+                    except asyncio.TimeoutError:
+                        logger.debug(f"Extension enable timeout for {user_id} attempt {attempt+1}")
+                    time.sleep(1)
                 return False
             finally:
                 loop.close()
@@ -338,6 +373,169 @@ class AdsPowerClient:
                 
         except Exception as e:
             logger.warning(f"Error extracting Twitter nickname for {user_id}: {e}")
+            return None
+
+    def extract_twitter_nickname_selenium(self, user_id: str, start_data: Optional[Dict[str, Any]] = None, timeout: int = 15) -> Optional[str]:
+        """Attach to running profile via Selenium debuggerAddress and extract @handle."""
+        try:
+            data = start_data or self.get_or_start_profile(user_id, open_tabs=1, visible=True)
+            if not data:
+                logger.warning(f"[Selenium] No active/start data for {user_id}")
+                return None
+
+            logger.info(f"[Selenium] Raw start_data keys: {list(data.keys()) if isinstance(data, dict) else type(data)}")
+
+            # Parse webdriver path - try multiple locations
+            webdriver_path = None
+            for key_path in [('webdriver',), ('data', 'webdriver')]:
+                obj = data
+                for k in key_path:
+                    obj = obj.get(k) if isinstance(obj, dict) else None
+                if obj:
+                    webdriver_path = obj
+                    break
+
+            # Parse selenium address - try multiple locations
+            selenium_addr = None
+            for key_path in [('ws', 'selenium'), ('data', 'ws', 'selenium')]:
+                obj = data
+                for k in key_path:
+                    obj = obj.get(k) if isinstance(obj, dict) else None
+                if obj:
+                    selenium_addr = obj
+                    break
+
+            logger.info(f"[Selenium] webdriver_path={webdriver_path}, selenium_addr={selenium_addr}")
+
+            if not webdriver_path or not selenium_addr:
+                logger.warning(f"[Selenium] Missing webdriver or selenium endpoint for {user_id}. Data: {data}")
+                return None
+
+            # Lazy import selenium to avoid hard dependency unless used
+            try:
+                from selenium import webdriver
+                from selenium.webdriver.chrome.options import Options
+                from selenium.webdriver.chrome.service import Service
+                from selenium.webdriver.common.by import By
+                from selenium.webdriver.support.ui import WebDriverWait
+                from selenium.webdriver.support import expected_conditions as EC
+            except Exception as e:
+                logger.warning(f"Selenium not available: {e}")
+                return None
+
+            options = Options()
+            options.add_experimental_option("debuggerAddress", selenium_addr)
+            service = Service(webdriver_path)
+            driver = None
+            try:
+                logger.info(f"[Selenium] Connecting to browser...")
+                driver = webdriver.Chrome(service=service, options=options)
+                driver.implicitly_wait(3)
+                logger.info(f"[Selenium] Connected! Current URL: {driver.current_url}")
+
+                # Navigate to profile settings where @handle is visible
+                logger.info(f"[Selenium] Navigating to x.com/settings/profile...")
+                driver.get("https://x.com/settings/profile")
+                time.sleep(4)  # Wait for page load
+                logger.info(f"[Selenium] Page loaded. URL: {driver.current_url}")
+
+                # Universal @handle extraction - scan ALL text on page for @username pattern
+                import re
+                
+                def find_handle_in_page():
+                    """Scan page for @username pattern - works regardless of language/layout"""
+                    try:
+                        # Get all text from page
+                        body = driver.find_element(By.TAG_NAME, "body")
+                        page_text = body.text
+                        
+                        # Find all @mentions in the page text
+                        handles = re.findall(r'@([A-Za-z0-9_]{1,15})\b', page_text)
+                        if handles:
+                            # The first @handle on settings/profile page is usually the user's handle
+                            handle = f"@{handles[0]}"
+                            logger.info(f"[Selenium] Found handle via regex: {handle}")
+                            return handle
+                    except Exception as e:
+                        logger.debug(f"[Selenium] Regex scan failed: {e}")
+                    return None
+                
+                def find_handle_via_elements():
+                    """Try various selectors to find @handle element"""
+                    selectors = [
+                        # Standard selectors
+                        (By.XPATH, "//div[@data-testid='UserName']//span[contains(text(), '@')]"),
+                        (By.XPATH, "//span[starts-with(text(), '@')]"),
+                        (By.CSS_SELECTOR, "div[data-testid='UserName'] span"),
+                        # Profile page specific
+                        (By.XPATH, "//a[contains(@href, '/') and starts-with(text(), '@')]"),
+                        (By.XPATH, "//*[starts-with(text(), '@')]"),
+                        # Input field with username
+                        (By.XPATH, "//input[@name='username']"),
+                        (By.CSS_SELECTOR, "input[name='username']"),
+                    ]
+                    for by, sel in selectors:
+                        try:
+                            elements = driver.find_elements(by, sel)
+                            for el in elements:
+                                # Check text content
+                                text = el.text.strip() if el.text else ""
+                                if text.startswith("@") and len(text) > 1 and len(text) <= 16:
+                                    logger.info(f"[Selenium] Found handle via selector: {text}")
+                                    return text
+                                # Check value attribute (for inputs)
+                                val = el.get_attribute("value") or ""
+                                if val and len(val) > 0 and len(val) <= 15:
+                                    handle = f"@{val}" if not val.startswith("@") else val
+                                    logger.info(f"[Selenium] Found handle via input value: {handle}")
+                                    return handle
+                        except Exception:
+                            continue
+                    return None
+                
+                # Try element-based extraction first
+                handle = find_handle_via_elements()
+                if handle:
+                    return handle
+                
+                # Fallback to regex scan of page text
+                handle = find_handle_in_page()
+                if handle:
+                    return handle
+                
+                # Try navigating to home and back to settings
+                logger.info("[Selenium] First attempt failed, trying home -> settings...")
+                try:
+                    driver.get("https://x.com/home")
+                    time.sleep(3)
+                    driver.get("https://x.com/settings/profile")
+                    time.sleep(4)
+                    
+                    handle = find_handle_via_elements() or find_handle_in_page()
+                    if handle:
+                        return handle
+                except Exception:
+                    pass
+
+                # Debug: log page text for analysis
+                try:
+                    page_text = driver.find_element(By.TAG_NAME, "body").text[:1000]
+                    logger.warning(f"[Selenium] Could not find @handle. Page text: {page_text[:500]}")
+                except Exception:
+                    pass
+
+                logger.warning(f"[Selenium] Could not find @handle on page")
+                return None
+            except Exception as driver_err:
+                logger.warning(f"[Selenium] Driver error: {driver_err}")
+                return None
+            finally:
+                # Don't quit - leave browser open for user
+                pass
+        except Exception as e:
+            import traceback
+            logger.warning(f"[Selenium] Extraction error for {user_id}: {e}")
+            logger.debug(f"[Selenium] Traceback: {traceback.format_exc()}")
             return None
 
     def open_url(self, url: str, debug_port: Optional[int] = None) -> bool:
