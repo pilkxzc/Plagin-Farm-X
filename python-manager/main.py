@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 from collections import deque
+from contextlib import asynccontextmanager, suppress
 from typing import Dict, Deque, List, Optional, Any
 
 import requests
@@ -23,7 +24,7 @@ load_dotenv()
 
 try:
     import tkinter as tk
-    from tkinter import ttk, messagebox
+    from tkinter import ttk, messagebox, scrolledtext
 except Exception:
     tk = None  # headless environments
 
@@ -106,6 +107,7 @@ class State:
         self.agent_connections: Dict[str, WebSocket] = {}
         self.round_robin: Deque[str] = deque()
         self.lock = asyncio.Lock()
+        self.log_clients: List[WebSocket] = []  # For sync progress updates
         self._load()
 
     def _load(self) -> None:
@@ -142,6 +144,9 @@ class State:
 
 
 state = State()
+
+# Global GUI app reference for logging
+_gui_app = None
 
 
 # Helpers
@@ -183,6 +188,31 @@ async def build_commands(execution_id: str, url: str, action: TaskAction) -> Lis
         "params": {}
     })
     return cmds
+
+
+async def broadcast_log(message: str) -> None:
+    """Broadcast log message to all connected log clients (GUI)"""
+    # Also send to GUI app if available
+    global _gui_app
+    if _gui_app:
+        _gui_app._console_log(message)
+
+
+def sort_profiles(profiles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Sort AdsPower profiles by user_id/serial asc so scan goes 1..N."""
+    def _key(p: Dict[str, Any]) -> Any:
+        uid = p.get("user_id", "")
+        serial = p.get("serial_number", "")
+        for candidate in (uid, serial):
+            s = str(candidate)
+            if s.isdigit():
+                try:
+                    return int(s)
+                except ValueError:
+                    pass
+        return str(uid)
+
+    return sorted(profiles, key=_key)
 
 
 async def dispatcher() -> None:
@@ -264,9 +294,18 @@ async def dispatcher() -> None:
                     pass
 
 
-@app.on_event("startup")
-async def on_startup() -> None:
-    asyncio.create_task(dispatcher())
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    dispatcher_task = asyncio.create_task(dispatcher())
+    try:
+        yield
+    finally:
+        dispatcher_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await dispatcher_task
+
+
+app.router.lifespan_context = lifespan
 
 
 # REST endpoints
@@ -363,18 +402,40 @@ async def agent_ws(ws: WebSocket):
                         exe.error = error
                         if log:
                             exe.logs = exe.logs + [log]
-            elif msg_type == "heartbeat":
-                # no-op for now
-                pass
     except WebSocketDisconnect:
-        pass
-    finally:
         async with state.lock:
             state.agent_connections.pop(account_hash, None)
             try:
                 state.round_robin.remove(account_hash)
             except ValueError:
                 pass
+
+
+@app.websocket("/ws/logs")
+async def gui_logs_ws(ws: WebSocket):
+    """WebSocket for GUI console logs"""
+    await ws.accept()
+    logger.info("GUI console connected")
+    
+    async with state.lock:
+        state.log_clients.append(ws)
+    
+    try:
+        while True:
+            # Keep connection alive, listen for close
+            await ws.receive_text()
+    except WebSocketDisconnect:
+        logger.info("GUI console disconnected")
+        try:
+            state.log_clients.remove(ws)
+        except ValueError:
+            pass
+    except Exception as e:
+        logger.error(f"GUI log WS error: {e}")
+        try:
+            state.log_clients.remove(ws)
+        except ValueError:
+            pass
 
 
 @app.get("/api/agents")
@@ -388,7 +449,7 @@ async def list_adspower_profiles():
     """Get all AdsPower profiles"""
     if not ads_client:
         return {"error": "AdsPower not configured"}
-    profiles = ads_client.list_profiles()
+    profiles = sort_profiles(ads_client.list_profiles())
     logger.info(f"API returning {len(profiles)} profiles")
     return profiles
 
@@ -410,9 +471,14 @@ async def sync_adspower_profiles():
 async def _sync_profiles_background():
     """Background task to sync all profiles"""
     try:
-        logger.info("=== Starting AdsPower profile sync ===")
-        profiles = ads_client.list_profiles()
-        logger.info(f"Found {len(profiles)} profiles to sync")
+        msg = "=== Starting AdsPower profile sync ==="
+        logger.info(msg)
+        await broadcast_log(msg)
+        
+        profiles = sort_profiles(ads_client.list_profiles())
+        msg = f"Found {len(profiles)} profiles to sync"
+        logger.info(msg)
+        await broadcast_log(msg)
         
         synced = []
         skipped = []
@@ -421,18 +487,36 @@ async def _sync_profiles_background():
             user_id = prof.get("user_id")
             name = prof.get("name", "")
             
-            logger.info(f"[{idx}/{len(profiles)}] Processing profile: {name} ({user_id})")
+            msg = f"[{idx}/{len(profiles)}] Processing profile: {name} ({user_id})"
+            logger.info(msg)
+            await broadcast_log(msg)
             
-            # Start profile
-            start_result = ads_client.start_profile(user_id, open_tabs=0)
+            # Start profile with visible browser
+            msg = "  ▶ Opening browser (visible)..."
+            logger.info(msg)
+            await broadcast_log(msg)
+            start_result = ads_client.start_profile(user_id, open_tabs=1, visible=True)
             if not start_result:
-                logger.warning(f"  Skipped - browser updating or unavailable")
+                msg = f"  ✗ Skipped - browser updating or unavailable"
+                logger.warning(msg)
+                await broadcast_log(msg)
                 skipped.append({"user_id": user_id, "name": name, "reason": "browser_unavailable"})
                 await asyncio.sleep(1)
                 continue
+
+            debug_port_raw = start_result.get("debug_port") if isinstance(start_result, dict) else None
+            debug_port = int(debug_port_raw) if debug_port_raw else None
             
             # Wait for browser to be ready
+            msg = "  ⏳ Waiting for browser to be ready (5s)..."
+            logger.info(msg)
+            await broadcast_log(msg)
             await asyncio.sleep(5)
+
+            # Open X home so CDP can read nickname
+            with suppress(Exception):
+                opened = ads_client.open_url("https://x.com/home", debug_port=debug_port)
+                logger.info(f"  ↪ Opened X home: {opened}")
             
             # TODO: Extract nickname/hash from extension via Chrome DevTools Protocol
             # For now, use profile name as nickname
@@ -449,17 +533,28 @@ async def _sync_profiles_background():
                     )
                     state._save()
                     synced.append({"nickname": nickname, "hash": account_hash, "profile_id": user_id})
-                    logger.info(f"  ✓ Registered: {nickname} | {account_hash[:8]}")
+                    msg = f"  ✓ Registered: {nickname} | {account_hash[:8]}"
+                    logger.info(msg)
+                    await broadcast_log(msg)
                 else:
-                    logger.info(f"  → Already exists: {nickname}")
+                    msg = f"  → Already exists: {nickname}"
+                    logger.info(msg)
+                    await broadcast_log(msg)
             
             # Close profile
+            msg = "  ◀ Closing browser..."
+            logger.info(msg)
+            await broadcast_log(msg)
             ads_client.stop_profile(user_id)
-            await asyncio.sleep(2)
+            await asyncio.sleep(1)
         
-        logger.info(f"=== Sync complete: {len(synced)} synced, {len(skipped)} skipped ===")
+        final_msg = f"=== Sync complete: {len(synced)} synced, {len(skipped)} skipped ==="
+        logger.info(final_msg)
+        await broadcast_log(final_msg)
     except Exception as e:
-        logger.error(f"Sync failed with error: {e}", exc_info=True)
+        err_msg = f"Sync failed with error: {e}"
+        logger.error(err_msg, exc_info=True)
+        await broadcast_log(err_msg)
 
 
 @app.get("/api/adspower/profiles/{user_id}/start")
@@ -524,6 +619,22 @@ async def root():
     return {"status": "ok", "accounts": len(state.accounts), "tasks": len(state.tasks), "queue": len(state.exec_queue), "agents_online": len(state.agent_connections)}
 
 
+# Custom logging handler for GUI console
+class GuiLoggingHandler(logging.Handler):
+    """Send logs to GUI console"""
+    def __init__(self, gui_app):
+        super().__init__()
+        self.gui_app = gui_app
+    
+    def emit(self, record):
+        try:
+            msg = self.format(record)
+            if self.gui_app and self.gui_app.console_text:
+                self.gui_app._console_log(msg)
+        except Exception:
+            pass
+
+
 class GuiApp:
     def __init__(self, root: "tk.Tk", server_url: str = "http://localhost:8000") -> None:
         self.root = root
@@ -538,6 +649,14 @@ class GuiApp:
         self.wait_max = tk.IntVar(value=7)
         self.batch_size = tk.IntVar(value=5)
         self.status_label = tk.StringVar(value="status: idle")
+        
+        # Set global GUI app reference for logging
+        global _gui_app
+        _gui_app = self
+        
+        # Console window (separate)
+        self.console_window = self._create_console_window()
+        self.console_text = None
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=4)
 
         self._build_ui()
@@ -667,12 +786,22 @@ class GuiApp:
         btn_frame = ttk.Frame(ads_tab)
         btn_frame.grid(row=1, column=0, columnspan=2, sticky="w", pady=4)
         ttk.Button(btn_frame, text="List Profiles", command=self.list_adspower_profiles).grid(row=0, column=0, padx=2)
-        ttk.Button(btn_frame, text="Sync All Profiles", command=self.sync_adspower_profiles).grid(row=0, column=1, padx=2)
+        self.sync_btn = ttk.Button(btn_frame, text="Sync All Profiles", command=self.sync_adspower_profiles)
+        self.sync_btn.grid(row=0, column=1, padx=2)
         
-        self.ads_profiles_list = tk.Listbox(ads_tab, height=15, width=100) if tk else None
+        # Progress bar
+        self.sync_progress = ttk.Progressbar(ads_tab, mode='determinate', length=400) if tk else None
+        if self.sync_progress:
+            self.sync_progress.grid(row=2, column=0, columnspan=2, sticky="we", pady=4)
+        
+        # Status label for sync
+        self.sync_status_label = tk.StringVar(value="Ready")
+        ttk.Label(ads_tab, textvariable=self.sync_status_label).grid(row=3, column=0, columnspan=2, sticky="w", pady=2)
+        
+        self.ads_profiles_list = tk.Listbox(ads_tab, height=12, width=100) if tk else None
         if self.ads_profiles_list:
-            self.ads_profiles_list.grid(row=2, column=0, columnspan=2, sticky="nsew", pady=4)
-            ads_tab.rowconfigure(2, weight=1)
+            self.ads_profiles_list.grid(row=4, column=0, columnspan=2, sticky="nsew", pady=4)
+            ads_tab.rowconfigure(4, weight=1)
             ads_tab.columnconfigure(0, weight=1)
 
         # Status line
@@ -997,17 +1126,265 @@ class GuiApp:
             self.ads_profiles_list.insert("end", f"{user_id} | {name} | Serial: {serial}")
 
     def sync_adspower_profiles(self) -> None:
-        """Sync all AdsPower profiles: open each, extract data, register"""
+        """Sync all AdsPower profiles synchronously with progress bar"""
         def job():
-            self._log("Starting AdsPower profile sync in background...")
-            resp = self._safe_request_sync("POST", "/api/adspower/sync", timeout=10)
-            if resp and resp.ok:
-                result = resp.json()
-                self._log(f"Sync task started: {result.get('message')}")
-                self._log("Watch console logs for progress (this may take several minutes for many profiles)")
-            else:
-                self._log("Failed to start sync task")
-        self._run_bg(job)
+            self._log("=== Starting AdsPower profile sync ===")
+            self.sync_btn.configure(state="disabled")
+            self.sync_status_label.set("Fetching profiles...")
+            self.root.update()
+            
+            try:
+                # Get profiles
+                resp = self._safe_request_sync("GET", "/api/adspower/profiles")
+                if not resp or not resp.ok:
+                    self._log("✗ Failed to fetch profiles")
+                    return
+                
+                profiles = sort_profiles(resp.json())
+                total = len(profiles)
+                self._log(f"Found {total} profiles to sync")
+                
+                # Setup progress bar
+                if self.sync_progress:
+                    self.sync_progress['maximum'] = total
+                    self.sync_progress['value'] = 0
+                
+                synced = []
+                skipped = []
+                
+                windows_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36"
+
+                for idx, prof in enumerate(profiles, 1):
+                    user_id = prof.get("user_id")
+                    name = prof.get("name", "")
+                    
+                    # Update UI
+                    status_text = f"[{idx}/{total}] {name}"
+                    self.sync_status_label.set(status_text)
+                    if self.sync_progress:
+                        self.sync_progress['value'] = idx
+                    self.root.update()
+                    
+                    self._log(f"\n▶ [{idx}/{total}] Processing: {name} ({user_id})")
+                    
+                    # Force Windows OS and user-agent before start
+                    try:
+                        ads_client.update_profile(user_id, os="win", user_agent=windows_ua)
+                        self._log("  ✓ Set OS=Windows and UA=Windows Chrome")
+                    except Exception:
+                        self._log("  ⚠ Failed to set OS/UA; continuing")
+                    
+                    # Start profile with visible browser
+                    self._log("  ▶ Opening browser (visible)...")
+                    self.root.update()
+                    
+                    start_result = ads_client.start_profile(user_id, open_tabs=1, visible=True)
+                    if not start_result:
+                        self._log("  ✗ Skipped - browser unavailable")
+                        skipped.append({"user_id": user_id, "name": name, "reason": "browser_unavailable"})
+                        continue
+
+                    debug_port_raw = start_result.get("debug_port") if isinstance(start_result, dict) else None
+                    debug_port = int(debug_port_raw) if debug_port_raw else None
+                    
+                    # Wait for browser
+                    self._log("  ⏳ Waiting for browser (5s)...")
+                    for i in range(5):
+                        self.root.update()
+                        import time
+                        time.sleep(1)
+
+                    opened = ads_client.open_url("https://x.com/home", debug_port=debug_port)
+                    self._log(f"  ↪ Opened X home: {opened}")
+                    
+                    # Install our extension
+                    self._log("  📦 Installing extension...")
+                    ext_ok = ads_client.install_extension(user_id, debug_port=debug_port)
+                    if ext_ok:
+                        self._log("  ✓ Extension installed")
+                    else:
+                        self._log("  ℹ Extension install skipped")
+                    
+                    # Extract Twitter nickname from browser
+                    self._log("  🔍 Extracting Twitter nickname...")
+                    nickname = ads_client.extract_twitter_nickname(user_id, debug_port=debug_port)
+                    
+                    if not nickname:
+                        self._log(f"  ℹ Could not extract nickname, using profile name")
+                        nickname = name
+                    else:
+                        self._log(f"  ✓ Found Twitter nickname: {nickname}")
+                    
+                    # Create account with extracted nickname and profile_id (account number)
+                    account_hash = hashlib.sha256(nickname.lower().encode()).hexdigest()
+                    account_number = user_id  # AdsPower profile ID is the account number
+                    
+                    # Register account
+                    resp_create = self._safe_request_sync("POST", "/api/accounts", 
+                        json={"account_hash": account_hash, "nickname": nickname})
+                    if resp_create and resp_create.ok:
+                        result = resp_create.json()
+                        self._log(f"  ✓ Registered: {nickname} | №{account_number}")
+                        synced.append({"nickname": nickname, "hash": account_hash, "profile_id": account_number})
+                    else:
+                        self._log(f"  ✗ Failed to register: {nickname}")
+                    
+                    # Close browser
+                    self._log("  ◀ Closing browser...")
+                    ads_client.stop_profile(user_id)
+                    import time
+                    time.sleep(1)
+                
+                # Done
+                if self.sync_progress:
+                    self.sync_progress['value'] = total
+                
+                final_msg = f"\n=== Sync complete: {len(synced)} synced, {len(skipped)} skipped ==="
+                self._log(final_msg)
+                self.sync_status_label.set(final_msg)
+                self.root.update()
+                
+            except Exception as e:
+                self._log(f"✗ Sync error: {e}")
+                self.sync_status_label.set(f"Error: {e}")
+            finally:
+                self.sync_btn.configure(state="normal")
+                self.refresh_accounts()
+                self._refresh_task_accounts()
+        
+        # Run sync in background thread (non-blocking)
+        thread = threading.Thread(target=job, daemon=False)
+        thread.start()
+    
+    def _create_console_window(self) -> "tk.Toplevel":
+        """Create a separate console window for all logs"""
+        console = tk.Toplevel(self.root)
+        console.title("Console - Plagin Farm X")
+        console.geometry("1000x400")
+        
+        # Create scrolled text widget with black background
+        self.console_text = scrolledtext.ScrolledText(
+            console,
+            height=20,
+            width=120,
+            bg="black",
+            fg="lime",
+            font=("Courier New", 9),
+            state="disabled"
+        )
+        self.console_text.pack(fill="both", expand=True, padx=5, pady=5)
+        
+        # Add button frame for copy
+        btn_frame = ttk.Frame(console)
+        btn_frame.pack(fill="x", padx=5, pady=2)
+        ttk.Button(btn_frame, text="Copy All", command=self._copy_console).pack(side="left", padx=2)
+        ttk.Button(btn_frame, text="Clear", command=self._clear_console).pack(side="left", padx=2)
+        ttk.Button(btn_frame, text="Save to File", command=self._save_console).pack(side="left", padx=2)
+        
+        # Connect to server logs via WebSocket
+        self._connect_log_ws()
+        
+        return console
+    
+    def _connect_log_ws(self) -> None:
+        """Connect to server logs WebSocket - simplified approach"""
+        def connect():
+            import socket
+            import json
+            import time
+            
+            while True:
+                try:
+                    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    sock.connect(("localhost", 8000))
+                    
+                    # Send WebSocket upgrade request
+                    request = (
+                        "GET /ws/logs HTTP/1.1\r\n"
+                        "Host: localhost:8000\r\n"
+                        "Upgrade: websocket\r\n"
+                        "Connection: Upgrade\r\n"
+                        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                        "Sec-WebSocket-Version: 13\r\n"
+                        "\r\n"
+                    )
+                    sock.sendall(request.encode())
+                    
+                    # Read response header
+                    response = sock.recv(4096).decode()
+                    if "101" not in response:
+                        self._console_log("✗ WebSocket handshake failed")
+                        time.sleep(2)
+                        continue
+                    
+                    self._console_log("✓ Connected to server logs")
+                    
+                    # Keep connection alive and receive messages
+                    while True:
+                        try:
+                            data = sock.recv(4096)
+                            if not data:
+                                break
+                            # Simple text extraction from WebSocket frames
+                            text = data.decode(errors="ignore")
+                            if text and "{" in text:
+                                try:
+                                    msg = json.loads(text[text.find("{"):text.rfind("}")+1])
+                                    if msg.get("type") == "log":
+                                        self._console_log(msg.get("message", ""))
+                                except:
+                                    pass
+                        except:
+                            break
+                    
+                    sock.close()
+                    self._console_log("✗ Server connection lost, reconnecting...")
+                    time.sleep(2)
+                except Exception as e:
+                    self._console_log(f"✗ Connection error: {e}, retrying...")
+                    time.sleep(2)
+        
+        thread = threading.Thread(target=connect, daemon=True)
+        thread.start()
+    
+    def _copy_console(self) -> None:
+        """Copy all console text to clipboard"""
+        if not self.console_text:
+            return
+        self.console_text.tag_add("sel", "1.0", "end")
+        self.root.clipboard_clear()
+        self.root.clipboard_append(self.console_text.get("sel.first", "sel.last"))
+        self._console_log("✓ Console copied to clipboard")
+    
+    def _clear_console(self) -> None:
+        """Clear console text"""
+        if not self.console_text:
+            return
+        self.console_text.configure(state="normal")
+        self.console_text.delete("1.0", "end")
+        self.console_text.configure(state="disabled")
+    
+    def _save_console(self) -> None:
+        """Save console text to file"""
+        if not self.console_text:
+            return
+        filename = f"console_log_{int(__import__('time').time())}.txt"
+        content = self.console_text.get("1.0", "end")
+        Path(filename).write_text(content, encoding="utf-8")
+        self._console_log(f"✓ Console saved to {filename}")
+    
+    def _console_log(self, msg: str) -> None:
+        """Log to console window"""
+        if not self.console_text:
+            return
+        def _append():
+            self.console_text.configure(state="normal")
+            self.console_text.insert("end", f"{msg}\n")
+            self.console_text.see("end")
+            self.console_text.configure(state="disabled")
+
+        # Ensure thread-safe UI updates
+        self.root.after(0, _append)
 
 
 def run_server_blocking() -> None:
@@ -1020,9 +1397,22 @@ if __name__ == "__main__":
     if tk is None:
         run_server_blocking()
     else:
+        root = tk.Tk()
+        gui_app = GuiApp(root)
+        
+        # Add logging handler to GUI console
+        handler = GuiLoggingHandler(gui_app)
+        handler.setFormatter(logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s'))
+        logging.getLogger().addHandler(handler)
+        logging.getLogger("manager").addHandler(handler)
+        logging.getLogger("adspower").addHandler(handler)
+        logging.getLogger("uvicorn").addHandler(handler)
+        
+        # Show console window on top
+        gui_app.console_window.lift()
+        gui_app.console_window.focus()
+        
         server_thread = threading.Thread(target=run_server_blocking, daemon=True)
         server_thread.start()
-
-        root = tk.Tk()
-        GuiApp(root)
+        
         root.mainloop()
