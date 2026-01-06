@@ -16,7 +16,7 @@ class AdsPowerClient:
         self.api_key = api_key
         self.session = requests.Session()
         self._last_request_time = 0
-        self._min_request_interval = 0.5  # 500ms between requests
+        self._min_request_interval = 1.2  # 1.2s between requests to avoid rate limit
 
     def _request(self, method: str, endpoint: str, **kwargs) -> Dict[str, Any]:
         """Make API request to AdsPower"""
@@ -45,7 +45,6 @@ class AdsPowerClient:
         """Get list of ALL browser profiles (handles pagination automatically)"""
         all_profiles = []
         current_page = page
-        total_count = None
         
         while True:
             data = self._request("GET", "/api/v1/user/list", params={
@@ -58,26 +57,22 @@ class AdsPowerClient:
             
             page_data = data.get("data", {})
             profiles = page_data.get("list", [])
-            total_count = page_data.get("total", 0)
             
-            logger.info(f"Page {current_page}: got {len(profiles)} profiles, total={total_count}")
+            logger.info(f"Page {current_page}: got {len(profiles)} profiles")
             
+            # Stop if no profiles returned
             if not profiles:
                 break
             
             all_profiles.extend(profiles)
             
-            # Check if we have all profiles
-            if len(all_profiles) >= total_count:
-                break
-            
-            # Safety check: if we got less than page_size, we're at the last page
+            # Stop if we got less than page_size (last page)
             if len(profiles) < page_size:
                 break
             
             current_page += 1
         
-        logger.info(f"Retrieved {len(all_profiles)} profiles from AdsPower (expected {total_count})")
+        logger.info(f"Retrieved total {len(all_profiles)} profiles from AdsPower")
         return all_profiles
 
     def get_profile(self, user_id: str) -> Optional[Dict[str, Any]]:

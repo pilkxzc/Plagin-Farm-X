@@ -396,52 +396,70 @@ async def list_adspower_profiles():
 @app.post("/api/adspower/sync")
 async def sync_adspower_profiles():
     """
-    Sync profiles: open each, extract nickname+hash from extension, register account
-    Returns: list of synced accounts
+    Start background sync task for all profiles
+    Returns immediately with task started confirmation
     """
     if not ads_client:
         return {"error": "AdsPower not configured"}
     
-    profiles = ads_client.list_profiles()
-    synced = []
-    skipped = []
-    
-    for prof in profiles:
-        user_id = prof.get("user_id")
-        name = prof.get("name", "")
+    # Start sync in background
+    asyncio.create_task(_sync_profiles_background())
+    return {"status": "started", "message": "Sync started in background, check logs for progress"}
+
+
+async def _sync_profiles_background():
+    """Background task to sync all profiles"""
+    try:
+        logger.info("=== Starting AdsPower profile sync ===")
+        profiles = ads_client.list_profiles()
+        logger.info(f"Found {len(profiles)} profiles to sync")
         
-        # Start profile
-        start_result = ads_client.start_profile(user_id, open_tabs=0)
-        if not start_result:
-            logger.warning(f"Skipping profile {user_id} ({name}) - browser updating or unavailable")
-            skipped.append({"user_id": user_id, "name": name, "reason": "browser_unavailable"})
-            await asyncio.sleep(1)  # Brief pause before next
-            continue
+        synced = []
+        skipped = []
         
-        # Wait for browser to be ready
-        await asyncio.sleep(5)
+        for idx, prof in enumerate(profiles, 1):
+            user_id = prof.get("user_id")
+            name = prof.get("name", "")
+            
+            logger.info(f"[{idx}/{len(profiles)}] Processing profile: {name} ({user_id})")
+            
+            # Start profile
+            start_result = ads_client.start_profile(user_id, open_tabs=0)
+            if not start_result:
+                logger.warning(f"  Skipped - browser updating or unavailable")
+                skipped.append({"user_id": user_id, "name": name, "reason": "browser_unavailable"})
+                await asyncio.sleep(1)
+                continue
+            
+            # Wait for browser to be ready
+            await asyncio.sleep(5)
+            
+            # TODO: Extract nickname/hash from extension via Chrome DevTools Protocol
+            # For now, use profile name as nickname
+            nickname = name
+            account_hash = hashlib.sha256(nickname.lower().encode()).hexdigest()
+            
+            async with state.lock:
+                if account_hash not in state.accounts:
+                    state.accounts[account_hash] = Account(
+                        account_hash=account_hash,
+                        nickname=nickname,
+                        status="active",
+                        adspower_profile_id=user_id
+                    )
+                    state._save()
+                    synced.append({"nickname": nickname, "hash": account_hash, "profile_id": user_id})
+                    logger.info(f"  ✓ Registered: {nickname} | {account_hash[:8]}")
+                else:
+                    logger.info(f"  → Already exists: {nickname}")
+            
+            # Close profile
+            ads_client.stop_profile(user_id)
+            await asyncio.sleep(2)
         
-        # TODO: Extract nickname/hash from extension via Chrome DevTools Protocol or storage
-        # For now, we register with profile name as nickname
-        nickname = name
-        account_hash = hashlib.sha256(nickname.lower().encode()).hexdigest()
-        
-        async with state.lock:
-            if account_hash not in state.accounts:
-                state.accounts[account_hash] = Account(
-                    account_hash=account_hash,
-                    nickname=nickname,
-                    status="active",
-                    adspower_profile_id=user_id
-                )
-                state._save()
-                synced.append({"nickname": nickname, "hash": account_hash, "profile_id": user_id})
-        
-        # Close profile
-        ads_client.stop_profile(user_id)
-        await asyncio.sleep(2)  # Longer delay between profiles
-    
-    return {"synced": synced, "skipped": skipped, "total": len(profiles)}
+        logger.info(f"=== Sync complete: {len(synced)} synced, {len(skipped)} skipped ===")
+    except Exception as e:
+        logger.error(f"Sync failed with error: {e}", exc_info=True)
 
 
 @app.get("/api/adspower/profiles/{user_id}/start")
@@ -981,24 +999,14 @@ class GuiApp:
     def sync_adspower_profiles(self) -> None:
         """Sync all AdsPower profiles: open each, extract data, register"""
         def job():
-            self._log("Starting AdsPower profile sync...")
-            resp = self._safe_request_sync("POST", "/api/adspower/sync")
+            self._log("Starting AdsPower profile sync in background...")
+            resp = self._safe_request_sync("POST", "/api/adspower/sync", timeout=10)
             if resp and resp.ok:
                 result = resp.json()
-                synced = result.get("synced", [])
-                skipped = result.get("skipped", [])
-                total = result.get("total", 0)
-                self._log(f"Sync complete: {len(synced)}/{total} profiles synced")
-                for s in synced:
-                    self._log(f"  ✓ {s['nickname']} | {s['hash'][:8]} | profile {s['profile_id']}")
-                if skipped:
-                    self._log(f"Skipped {len(skipped)} profiles (browser updating or unavailable):")
-                    for sk in skipped:
-                        self._log(f"  ✗ {sk['name']} ({sk['user_id']}) - {sk['reason']}")
-                self.refresh_accounts()
-                self._refresh_task_accounts()
+                self._log(f"Sync task started: {result.get('message')}")
+                self._log("Watch console logs for progress (this may take several minutes for many profiles)")
             else:
-                self._log("Sync failed")
+                self._log("Failed to start sync task")
         self._run_bg(job)
 
 
