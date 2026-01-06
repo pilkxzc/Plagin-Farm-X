@@ -58,6 +58,53 @@ class Account(BaseModel):
     status: str = "active"
     adspower_profile_id: Optional[str] = None  # AdsPower user_id
     profile_number: Optional[int] = None  # Profile serial number (1, 2, 3...)
+    # Execution tracking
+    last_used: Optional[str] = None  # ISO timestamp
+    today_uses: int = 0  # Number of uses today
+    total_uses: int = 0  # Total uses all time
+    executed_links: List[str] = []  # Links this account has already processed (last 100)
+
+
+class ExecutionSettings(BaseModel):
+    """Global settings for task execution"""
+    max_daily_uses_per_account: int = 10  # Max times an account can be used per day
+    max_concurrent_browsers: int = 3  # Max browsers open at once
+    delay_between_accounts_min: int = 5  # Seconds between account switches
+    delay_between_accounts_max: int = 15
+    delay_between_actions_min: int = 2  # Seconds between actions in same browser
+    delay_between_actions_max: int = 5
+    close_browser_after_action: bool = True  # Close browser after each action
+    one_account_one_link: bool = True  # Each account can only process a link once
+
+
+class LinkExecution(BaseModel):
+    """Tracks execution of actions on a specific link"""
+    id: str
+    link: str
+    actions: List[str]  # ["view", "like", "follow", etc]
+    source: str = "manual"  # "manual" | "telegram" | "preset"
+    source_chat_id: Optional[int] = None
+    source_message: Optional[str] = None
+    preset_id: Optional[str] = None
+    
+    # Execution settings
+    accounts_count: int = 5
+    accounts_mode: str = "random"  # "random" | "sequential" | "all"
+    delay_min: int = 5
+    delay_max: int = 30
+    
+    # Status
+    status: str = "pending"  # "pending" | "running" | "completed" | "failed"
+    created_at: str = ""
+    started_at: Optional[str] = None
+    completed_at: Optional[str] = None
+    
+    # Results per account
+    executed_accounts: List[str] = []  # account_hashes that completed
+    failed_accounts: List[str] = []  # account_hashes that failed
+    current_account: Optional[str] = None  # Currently processing account
+    logs: List[str] = []
+    error: Optional[str] = None
 
 
 class TaskAction(BaseModel):
@@ -115,6 +162,16 @@ class State:
         self.round_robin: Deque[str] = deque()
         self.lock = asyncio.Lock()
         self.log_clients: List[WebSocket] = []  # For sync progress updates
+        
+        # New execution system
+        self.link_executions: Dict[str, LinkExecution] = {}
+        self.execution_settings: ExecutionSettings = ExecutionSettings()
+        self.execution_queue: Deque[str] = deque()  # Queue of link_execution IDs
+        
+        # Telegram data persistence
+        self.telegram_messages: List[Dict] = []
+        self.telegram_chats: Dict[int, Dict] = {}
+        
         self._load()
 
     def _load(self) -> None:
@@ -132,6 +189,23 @@ class State:
             for eid, ex in self.executions.items():
                 if ex.status == "queued":
                     self.exec_queue.append(eid)
+            
+            # Load new execution system data
+            for lid, le in data.get("link_executions", {}).items():
+                self.link_executions[lid] = LinkExecution(**le)
+            # Rebuild queue from pending/running link executions
+            for lid, le in self.link_executions.items():
+                if le.status in ("pending", "running"):
+                    self.execution_queue.append(lid)
+            
+            # Load execution settings
+            if data.get("execution_settings"):
+                self.execution_settings = ExecutionSettings(**data.get("execution_settings"))
+            
+            # Load Telegram history
+            self.telegram_messages = data.get("telegram_messages", [])
+            self.telegram_chats = {int(k): v for k, v in data.get("telegram_chats", {}).items()}
+            
         except Exception as e:
             print(f"Failed to load state: {e}")
 
@@ -140,7 +214,19 @@ class State:
             "accounts": {h: acc.model_dump() for h, acc in self.accounts.items()},
             "tasks": {tid: t.model_dump() for tid, t in self.tasks.items()},
             "executions": {eid: ex.model_dump() for eid, ex in self.executions.items()},
+            "link_executions": {lid: le.model_dump() for lid, le in self.link_executions.items()},
+            "execution_settings": self.execution_settings.model_dump(),
+            "telegram_messages": self.telegram_messages[-1000:],  # Keep last 1000 messages
+            "telegram_chats": {str(k): v for k, v in self.telegram_chats.items()},
+            "presets": {},  # Will be saved by presets code
         }
+        # Preserve existing presets
+        if DATA_FILE.exists():
+            try:
+                existing = json.loads(DATA_FILE.read_text(encoding="utf-8"))
+                data["presets"] = existing.get("presets", {})
+            except:
+                pass
         DATA_FILE.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
 
     def log_execution(self, execution_id: str, message: str) -> None:
