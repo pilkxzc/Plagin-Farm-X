@@ -192,6 +192,30 @@
       "batch_size": 5,
       "status": "pending",
       "assigned_accounts": null
+    },
+    "22b45d83-3313-4cdc-bed3-6d9af0632788": {
+      "id": "22b45d83-3313-4cdc-bed3-6d9af0632788",
+      "url": "https://x.com/Deestar/status/2008241215494648078?s=20",
+      "actions": [
+        {
+          "type": "VIEW",
+          "count": 5,
+          "wait": [
+            3,
+            7
+          ],
+          "selector": null
+        },
+        {
+          "type": "LIKE",
+          "count": 1,
+          "wait": null,
+          "selector": "[data-testid=\"like\"]"
+        }
+      ],
+      "batch_size": 5,
+      "status": "pending",
+      "assigned_accounts": null
     }
   },
   "executions": {
@@ -753,6 +777,77 @@
     "82de7e8e-9f61-4fd0-871e-efee4132eb14": {
       "id": "82de7e8e-9f61-4fd0-871e-efee4132eb14",
       "task_id": "0fc44403-3fe3-488b-ade0-45e1b2e60877",
+      "action_type": "LIKE",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b"
+      ],
+      "error": null
+    },
+    "b671ef3e-05f3-48f2-a188-64c4db49d70e": {
+      "id": "b671ef3e-05f3-48f2-a188-64c4db49d70e",
+      "task_id": "22b45d83-3313-4cdc-bed3-6d9af0632788",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "414ac60d-1621-45e2-bdf9-ac3898eb990d": {
+      "id": "414ac60d-1621-45e2-bdf9-ac3898eb990d",
+      "task_id": "22b45d83-3313-4cdc-bed3-6d9af0632788",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "285a968b-beec-4861-ac76-4f7811d19af1": {
+      "id": "285a968b-beec-4861-ac76-4f7811d19af1",
+      "task_id": "22b45d83-3313-4cdc-bed3-6d9af0632788",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "523e057b-3219-4086-beb8-cf5dda9ed4d5": {
+      "id": "523e057b-3219-4086-beb8-cf5dda9ed4d5",
+      "task_id": "22b45d83-3313-4cdc-bed3-6d9af0632788",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "078e45d5-12f9-460c-8cb9-ca0a8dccd060": {
+      "id": "078e45d5-12f9-460c-8cb9-ca0a8dccd060",
+      "task_id": "22b45d83-3313-4cdc-bed3-6d9af0632788",
+      "action_type": "VIEW",
+      "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+      "status": "running",
+      "logs": [
+        "sent to 572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "Opening URL"
+      ],
+      "error": null
+    },
+    "e38a34a1-58fd-4db1-b320-5e13efbcc7b3": {
+      "id": "e38a34a1-58fd-4db1-b320-5e13efbcc7b3",
+      "task_id": "22b45d83-3313-4cdc-bed3-6d9af0632788",
       "action_type": "LIKE",
       "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
       "status": "running",
