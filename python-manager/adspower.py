@@ -442,8 +442,11 @@ class AdsPowerClient:
                         body_text = driver.find_element(By.TAG_NAME, "body").text.lower()
                         no_internet_signs = [
                             "err_proxy", "err_connection", "err_tunnel", "err_network",
+                            "err_too_many_retries", "err_timed_out", "err_name_not_resolved",
                             "proxy", "немає підключення", "нет подключения", "no internet",
-                            "connection failed", "unable to connect", "check your connection"
+                            "connection failed", "unable to connect", "check your connection",
+                            "немає зв'язку", "нет связи", "не вдалося", "не удалось",
+                            "тимчасово недоступн", "временно недоступн", "temporarily unavailable"
                         ]
                         for sign in no_internet_signs:
                             if sign in body_text:
@@ -452,6 +455,24 @@ class AdsPowerClient:
                         return True
                     except Exception:
                         return True
+
+                def disable_proxy_and_restart():
+                    """Disable proxy via AdsPower API and restart browser"""
+                    try:
+                        # Update profile to disable proxy
+                        self.update_profile(user_id, user_proxy_config={"proxy_soft": "no_proxy"})
+                        logger.info(f"[Selenium] Disabled proxy for profile {user_id}")
+                        # Restart browser
+                        self.stop_profile(user_id)
+                        time.sleep(2)
+                        new_start = self.start_profile(user_id, open_tabs=1, visible=True)
+                        if new_start:
+                            # Need to reconnect Selenium
+                            logger.info(f"[Selenium] Profile restarted, returning __PROXY_DISABLED__ for retry")
+                        return True
+                    except Exception as e:
+                        logger.debug(f"[Selenium] Failed to disable proxy: {e}")
+                        return False
 
                 def disable_proxy_for_profile():
                     """Try to disable proxy via AdsPower API"""
@@ -500,13 +521,18 @@ class AdsPowerClient:
 
                 # Check internet connection
                 if not check_internet_connection():
+                    logger.warning("[Selenium] No internet - disabling proxy and restarting browser...")
                     disable_proxy_for_profile()
-                    # Refresh page after proxy disabled
-                    driver.refresh()
-                    time.sleep(3)
-                    if not check_internet_connection():
-                        logger.warning("[Selenium] Still no internet after disabling proxy")
-                        return None
+                    # Need to restart browser after proxy change
+                    self.stop_profile(user_id)
+                    time.sleep(2)
+                    return "__PROXY_DISABLED__"  # Signal to retry
+
+                # Check for suspended/locked account (x.com/account/access)
+                current_url = driver.current_url
+                if "/account/access" in current_url or "/i/flow/consent" in current_url:
+                    logger.warning(f"[Selenium] Account suspended/locked! URL: {current_url}")
+                    return "__SUSPENDED__"
 
                 # Step 2: Click on profile link in sidebar or navigate via menu
                 try:
@@ -543,6 +569,12 @@ class AdsPowerClient:
                     logger.debug(f"[Selenium] Could not click profile: {e}")
 
                 logger.info(f"[Selenium] Current URL: {driver.current_url}")
+                
+                # Check again for suspended/locked after navigation
+                current_url = driver.current_url
+                if "/account/access" in current_url or "/i/flow/consent" in current_url or "/suspend" in current_url:
+                    logger.warning(f"[Selenium] Account suspended/locked! URL: {current_url}")
+                    return "__SUSPENDED__"
 
                 # Step 3: Try to extract handle from current page
                 handle = find_handle_on_profile_page()
@@ -553,6 +585,14 @@ class AdsPowerClient:
                 logger.info("[Selenium] Trying settings/profile page...")
                 driver.get("https://x.com/settings/profile")
                 time.sleep(4)
+                
+                # Check internet connection again after navigation
+                if not check_internet_connection():
+                    logger.warning("[Selenium] No internet on settings page - disabling proxy...")
+                    disable_proxy_for_profile()
+                    self.stop_profile(user_id)
+                    time.sleep(2)
+                    return "__PROXY_DISABLED__"  # Signal to retry
                 
                 handle = find_handle_on_profile_page()
                 if handle:
@@ -572,6 +612,13 @@ class AdsPowerClient:
                 # Debug: log page text for analysis
                 try:
                     page_text = driver.find_element(By.TAG_NAME, "body").text[:1000]
+                    # Check for connection errors in final page
+                    if any(err in page_text.lower() for err in ["err_", "немає зв'язку", "нет связи", "connection", "недоступн"]):
+                        logger.warning(f"[Selenium] Connection error detected on final page - disabling proxy...")
+                        disable_proxy_for_profile()
+                        self.stop_profile(user_id)
+                        time.sleep(2)
+                        return "__PROXY_DISABLED__"
                     logger.warning(f"[Selenium] Could not find @handle. Page text: {page_text[:500]}")
                 except Exception:
                     pass
