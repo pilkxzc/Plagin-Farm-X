@@ -433,86 +433,138 @@ class AdsPowerClient:
                 driver.implicitly_wait(3)
                 logger.info(f"[Selenium] Connected! Current URL: {driver.current_url}")
 
-                # Navigate to profile settings where @handle is visible
-                logger.info(f"[Selenium] Navigating to x.com/settings/profile...")
-                driver.get("https://x.com/settings/profile")
-                time.sleep(4)  # Wait for page load
-                logger.info(f"[Selenium] Page loaded. URL: {driver.current_url}")
-
-                # Universal @handle extraction - scan ALL text on page for @username pattern
                 import re
-                
-                def find_handle_in_page():
-                    """Scan page for @username pattern - works regardless of language/layout"""
+
+                def check_internet_connection():
+                    """Check if page loaded or shows error - disable proxy if no connection"""
                     try:
-                        # Get all text from page
-                        body = driver.find_element(By.TAG_NAME, "body")
-                        page_text = body.text
-                        
-                        # Find all @mentions in the page text
-                        handles = re.findall(r'@([A-Za-z0-9_]{1,15})\b', page_text)
-                        if handles:
-                            # The first @handle on settings/profile page is usually the user's handle
-                            handle = f"@{handles[0]}"
-                            logger.info(f"[Selenium] Found handle via regex: {handle}")
-                            return handle
+                        # Check for common error messages (multi-language)
+                        body_text = driver.find_element(By.TAG_NAME, "body").text.lower()
+                        no_internet_signs = [
+                            "err_proxy", "err_connection", "err_tunnel", "err_network",
+                            "proxy", "немає підключення", "нет подключения", "no internet",
+                            "connection failed", "unable to connect", "check your connection"
+                        ]
+                        for sign in no_internet_signs:
+                            if sign in body_text:
+                                logger.warning(f"[Selenium] No internet detected ('{sign}'), will disable proxy")
+                                return False
+                        return True
+                    except Exception:
+                        return True
+
+                def disable_proxy_for_profile():
+                    """Try to disable proxy via AdsPower API"""
+                    try:
+                        # Update profile to disable proxy
+                        self.update_profile(user_id, user_proxy_config={"proxy_soft": "no_proxy"})
+                        logger.info(f"[Selenium] Disabled proxy for profile {user_id}")
+                        return True
                     except Exception as e:
-                        logger.debug(f"[Selenium] Regex scan failed: {e}")
-                    return None
-                
-                def find_handle_via_elements():
-                    """Try various selectors to find @handle element"""
+                        logger.debug(f"[Selenium] Failed to disable proxy: {e}")
+                        return False
+
+                def find_handle_on_profile_page():
+                    """Extract @handle from profile page using exact selector"""
+                    # The exact selector for Twitter handle: span with specific classes containing @username
                     selectors = [
-                        # Standard selectors
-                        (By.XPATH, "//div[@data-testid='UserName']//span[contains(text(), '@')]"),
-                        (By.XPATH, "//span[starts-with(text(), '@')]"),
-                        (By.CSS_SELECTOR, "div[data-testid='UserName'] span"),
-                        # Profile page specific
-                        (By.XPATH, "//a[contains(@href, '/') and starts-with(text(), '@')]"),
-                        (By.XPATH, "//*[starts-with(text(), '@')]"),
-                        # Input field with username
-                        (By.XPATH, "//input[@name='username']"),
-                        (By.CSS_SELECTOR, "input[name='username']"),
+                        # Exact selector from user's example - span with css-1jxf684 class containing @
+                        (By.CSS_SELECTOR, "span.css-1jxf684.r-bcqeeo.r-1ttztb7.r-qvutc0.r-poiln3"),
+                        (By.CSS_SELECTOR, "span.css-1jxf684"),
+                        # Backup: any span starting with @
+                        (By.XPATH, "//span[starts-with(text(), '@') and string-length(text()) > 1 and string-length(text()) <= 16]"),
+                        # Profile header username
+                        (By.XPATH, "//div[@data-testid='UserName']//span[starts-with(text(), '@')]"),
                     ]
+                    
                     for by, sel in selectors:
                         try:
                             elements = driver.find_elements(by, sel)
                             for el in elements:
-                                # Check text content
-                                text = el.text.strip() if el.text else ""
+                                text = (el.text or "").strip()
+                                # Only accept valid @username format
                                 if text.startswith("@") and len(text) > 1 and len(text) <= 16:
-                                    logger.info(f"[Selenium] Found handle via selector: {text}")
-                                    return text
-                                # Check value attribute (for inputs)
-                                val = el.get_attribute("value") or ""
-                                if val and len(val) > 0 and len(val) <= 15:
-                                    handle = f"@{val}" if not val.startswith("@") else val
-                                    logger.info(f"[Selenium] Found handle via input value: {handle}")
-                                    return handle
+                                    # Validate it's a real username (alphanumeric + underscore only)
+                                    username = text[1:]  # Remove @
+                                    if re.match(r'^[A-Za-z0-9_]{1,15}$', username):
+                                        logger.info(f"[Selenium] Found handle: {text}")
+                                        return text
                         except Exception:
                             continue
                     return None
-                
-                # Try element-based extraction first
-                handle = find_handle_via_elements()
-                if handle:
-                    return handle
-                
-                # Fallback to regex scan of page text
-                handle = find_handle_in_page()
-                if handle:
-                    return handle
-                
-                # Try navigating to home and back to settings
-                logger.info("[Selenium] First attempt failed, trying home -> settings...")
-                try:
-                    driver.get("https://x.com/home")
+
+                # Step 1: Navigate to profile page (click on profile link or go to /home first)
+                logger.info(f"[Selenium] Navigating to x.com/home first...")
+                driver.get("https://x.com/home")
+                time.sleep(4)
+
+                # Check internet connection
+                if not check_internet_connection():
+                    disable_proxy_for_profile()
+                    # Refresh page after proxy disabled
+                    driver.refresh()
                     time.sleep(3)
-                    driver.get("https://x.com/settings/profile")
-                    time.sleep(4)
+                    if not check_internet_connection():
+                        logger.warning("[Selenium] Still no internet after disabling proxy")
+                        return None
+
+                # Step 2: Click on profile link in sidebar or navigate via menu
+                try:
+                    # Try to find and click profile link in navigation
+                    profile_links = [
+                        (By.XPATH, "//a[@data-testid='AppTabBar_Profile_Link']"),
+                        (By.XPATH, "//a[contains(@href, '/') and @role='link']//span[contains(text(), 'Profile') or contains(text(), 'Профіль') or contains(text(), 'Профиль')]"),
+                        (By.CSS_SELECTOR, "a[data-testid='AppTabBar_Profile_Link']"),
+                    ]
+                    clicked = False
+                    for by, sel in profile_links:
+                        try:
+                            link = driver.find_element(by, sel)
+                            link.click()
+                            clicked = True
+                            logger.info(f"[Selenium] Clicked profile link")
+                            time.sleep(3)
+                            break
+                        except Exception:
+                            continue
                     
-                    handle = find_handle_via_elements() or find_handle_in_page()
-                    if handle:
+                    if not clicked:
+                        # Fallback: get profile URL from sidebar link href
+                        try:
+                            profile_link = driver.find_element(By.CSS_SELECTOR, "a[data-testid='AppTabBar_Profile_Link']")
+                            profile_url = profile_link.get_attribute("href")
+                            if profile_url:
+                                driver.get(profile_url)
+                                time.sleep(3)
+                                logger.info(f"[Selenium] Navigated to profile: {profile_url}")
+                        except Exception:
+                            pass
+                except Exception as e:
+                    logger.debug(f"[Selenium] Could not click profile: {e}")
+
+                logger.info(f"[Selenium] Current URL: {driver.current_url}")
+
+                # Step 3: Try to extract handle from current page
+                handle = find_handle_on_profile_page()
+                if handle:
+                    return handle
+
+                # Step 4: Fallback - go to settings/profile page
+                logger.info("[Selenium] Trying settings/profile page...")
+                driver.get("https://x.com/settings/profile")
+                time.sleep(4)
+                
+                handle = find_handle_on_profile_page()
+                if handle:
+                    return handle
+
+                # Step 5: Last resort - check input field for username
+                try:
+                    username_input = driver.find_element(By.CSS_SELECTOR, "input[name='username']")
+                    val = username_input.get_attribute("value")
+                    if val and len(val) > 0 and len(val) <= 15:
+                        handle = f"@{val}"
+                        logger.info(f"[Selenium] Found handle from input: {handle}")
                         return handle
                 except Exception:
                     pass

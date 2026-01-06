@@ -1,22 +1,11 @@
 {
   "accounts": {
-    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855": {
-      "account_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "nickname": "",
+    "b6cbde2f4346f77cf06aa27a7011e01b7adf88d1fb2b01a16382bd38ef98ac96": {
+      "account_hash": "b6cbde2f4346f77cf06aa27a7011e01b7adf88d1fb2b01a16382bd38ef98ac96",
+      "nickname": "@PrekrasnaZasmin",
       "status": "active",
-      "adspower_profile_id": null
-    },
-    "8569314413b8fe05855b84e45777668da2e22de06505f221d843be0ffa5532ab": {
-      "account_hash": "8569314413b8fe05855b84e45777668da2e22de06505f221d843be0ffa5532ab",
-      "nickname": "@poesdec",
-      "status": "active",
-      "adspower_profile_id": null
-    },
-    "8902269a00d7867b8963e45771f3b540c4d7add3350d546c94edf4694ebd895e": {
-      "account_hash": "8902269a00d7867b8963e45771f3b540c4d7add3350d546c94edf4694ebd895e",
-      "nickname": "@yahoo",
-      "status": "active",
-      "adspower_profile_id": null
+      "adspower_profile_id": "kyowi35",
+      "profile_number": 1
     }
   },
   "tasks": {},

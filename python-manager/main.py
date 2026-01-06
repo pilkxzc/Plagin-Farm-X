@@ -57,6 +57,7 @@ class Account(BaseModel):
     nickname: Optional[str] = None
     status: str = "active"
     adspower_profile_id: Optional[str] = None  # AdsPower user_id
+    profile_number: Optional[int] = None  # Profile serial number (1, 2, 3...)
 
 
 class TaskAction(BaseModel):
@@ -88,6 +89,8 @@ class Execution(BaseModel):
 class CreateAccountRequest(BaseModel):
     account_hash: str
     nickname: Optional[str] = None
+    adspower_profile_id: Optional[str] = None
+    profile_number: Optional[int] = None
 
 
 class CreateTaskRequest(BaseModel):
@@ -329,8 +332,20 @@ app.router.lifespan_context = lifespan
 async def create_account(payload: CreateAccountRequest):
     async with state.lock:
         if payload.account_hash in state.accounts:
-            return state.accounts[payload.account_hash]
-        acc = Account(account_hash=payload.account_hash, nickname=payload.nickname)
+            # Update adspower_profile_id and profile_number if provided and were null
+            existing = state.accounts[payload.account_hash]
+            if payload.adspower_profile_id and not existing.adspower_profile_id:
+                existing.adspower_profile_id = payload.adspower_profile_id
+            if payload.profile_number and not existing.profile_number:
+                existing.profile_number = payload.profile_number
+            state._save()
+            return existing
+        acc = Account(
+            account_hash=payload.account_hash,
+            nickname=payload.nickname,
+            adspower_profile_id=payload.adspower_profile_id,
+            profile_number=payload.profile_number
+        )
         state.accounts[payload.account_hash] = acc
         state._save()
         return acc
@@ -496,12 +511,32 @@ async def _sync_profiles_background():
         logger.info(msg)
         await broadcast_log(msg)
         
+        # Get already synced profiles (by adspower_profile_id)
+        already_synced_ids = set()
+        async with state.lock:
+            for acc in state.accounts.values():
+                pid = getattr(acc, 'adspower_profile_id', None) or (acc.get('adspower_profile_id') if isinstance(acc, dict) else None)
+                if pid:
+                    already_synced_ids.add(pid)
+        
+        msg = f"Already synced: {len(already_synced_ids)} profiles"
+        logger.info(msg)
+        await broadcast_log(msg)
+        
         synced = []
         skipped = []
         
         for idx, prof in enumerate(profiles, 1):
             user_id = prof.get("user_id")
             name = prof.get("name", "")
+            
+            # Skip already synced profiles
+            if user_id in already_synced_ids:
+                msg = f"  ⏭ [{idx}/{len(profiles)}] Skipping (already synced): {name}"
+                logger.info(msg)
+                await broadcast_log(msg)
+                skipped.append({"user_id": user_id, "name": name, "reason": "already_synced"})
+                continue
             
             msg = f"[{idx}/{len(profiles)}] Processing profile: {name} ({user_id})"
             logger.info(msg)
@@ -568,17 +603,21 @@ async def _sync_profiles_background():
                 await broadcast_log(msg)
             account_hash = hashlib.sha256(nickname.lower().encode()).hexdigest()
             
+            # Get profile serial_number
+            profile_number = prof.get("serial_number")
+            
             async with state.lock:
                 if account_hash not in state.accounts:
                     state.accounts[account_hash] = Account(
                         account_hash=account_hash,
                         nickname=nickname,
                         status="active",
-                        adspower_profile_id=user_id
+                        adspower_profile_id=user_id,
+                        profile_number=profile_number
                     )
                     state._save()
-                    synced.append({"nickname": nickname, "hash": account_hash, "profile_id": user_id})
-                    msg = f"  ✓ Registered: {nickname} | {account_hash[:8]}"
+                    synced.append({"nickname": nickname, "hash": account_hash, "profile_id": user_id, "profile_number": profile_number})
+                    msg = f"  ✓ Registered: {nickname} | №{profile_number} (ID: {user_id})"
                     logger.info(msg)
                     await broadcast_log(msg)
                 else:
@@ -1220,6 +1259,15 @@ class GuiApp:
                 total = len(profiles)
                 self._log(f"Found {total} profiles to sync")
                 
+                # Get already synced profiles (by adspower_profile_id)
+                already_synced_ids = set()
+                for acc in state.accounts.values():
+                    pid = getattr(acc, 'adspower_profile_id', None) or (acc.get('adspower_profile_id') if isinstance(acc, dict) else None)
+                    if pid:
+                        already_synced_ids.add(pid)
+                
+                self._log(f"Already synced: {len(already_synced_ids)} profiles")
+                
                 # Setup progress bar
                 if self.sync_progress:
                     self.sync_progress['maximum'] = total
@@ -1240,6 +1288,12 @@ class GuiApp:
                     if self.sync_progress:
                         self.sync_progress['value'] = idx
                     self.root.update()
+                    
+                    # Skip already synced profiles
+                    if user_id in already_synced_ids:
+                        self._log(f"  ⏭ [{idx}/{total}] Skipping (already synced): {name}")
+                        skipped.append({"user_id": user_id, "name": name, "reason": "already_synced"})
+                        continue
                     
                     self._log(f"\n▶ [{idx}/{total}] Processing: {name} ({user_id})")
                     
@@ -1299,17 +1353,20 @@ class GuiApp:
                     else:
                         self._log(f"  ✓ Found Twitter nickname: {nickname}")
                     
-                    # Create account with extracted nickname and profile_id (account number)
+                    # Create account with extracted nickname
                     account_hash = hashlib.sha256(nickname.lower().encode()).hexdigest()
-                    account_number = user_id  # AdsPower profile ID is the account number
                     
-                    # Register account
+                    # Get profile serial_number
+                    profile_number = prof.get("serial_number")
+                    
+                    # Register account with adspower_profile_id and profile_number
                     resp_create = self._safe_request_sync("POST", "/api/accounts", 
-                        json={"account_hash": account_hash, "nickname": nickname})
+                        json={"account_hash": account_hash, "nickname": nickname, 
+                              "adspower_profile_id": user_id, "profile_number": profile_number})
                     if resp_create and resp_create.ok:
                         result = resp_create.json()
-                        self._log(f"  ✓ Registered: {nickname} | №{account_number}")
-                        synced.append({"nickname": nickname, "hash": account_hash, "profile_id": account_number})
+                        self._log(f"  ✓ Registered: {nickname} | №{profile_number} (ID: {user_id})")
+                        synced.append({"nickname": nickname, "hash": account_hash, "profile_id": user_id})
                     else:
                         self._log(f"  ✗ Failed to register: {nickname}")
                     
