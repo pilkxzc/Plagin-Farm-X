@@ -333,16 +333,16 @@ app.router.lifespan_context = lifespan
 async def create_account(payload: CreateAccountRequest):
     async with state.lock:
         if payload.account_hash in state.accounts:
-            # Update fields if provided and existing is null/empty
+            # Update fields if provided (overwrite with new values, but don't clear existing)
             existing = state.accounts[payload.account_hash]
-            # Update nickname if provided and existing is empty
-            if payload.nickname and not existing.nickname:
+            # Update nickname if provided (always update if we have a value)
+            if payload.nickname:
                 existing.nickname = payload.nickname
-            # Update adspower_profile_id if provided and existing is empty
-            if payload.adspower_profile_id and not existing.adspower_profile_id:
+            # Update adspower_profile_id if provided (always update if we have a value)
+            if payload.adspower_profile_id:
                 existing.adspower_profile_id = payload.adspower_profile_id
-            # Update profile_number if provided and existing is empty
-            if payload.profile_number and not existing.profile_number:
+            # Update profile_number if provided (always update if we have a value)
+            if payload.profile_number:
                 existing.profile_number = payload.profile_number
             # Update status if provided
             if payload.status:
@@ -369,6 +369,13 @@ async def create_account(payload: CreateAccountRequest):
 @app.get("/api/accounts")
 async def list_accounts():
     return list(state.accounts.values())
+
+
+@app.get("/api/accounts/{account_hash}")
+async def get_account(account_hash: str):
+    if account_hash in state.accounts:
+        return state.accounts[account_hash]
+    return {"error": "Account not found"}, 404
 
 
 @app.post("/api/tasks")
@@ -1193,28 +1200,18 @@ class GuiApp:
 
     def _open_edit_account_dialog(self, account_hash: str) -> None:
         """Open dialog to edit account details"""
-        # Find account data
-        acc_data = None
-        for acc in state.accounts.values():
-            if isinstance(acc, dict):
-                ah = acc.get("account_hash", "")
-            else:
-                ah = getattr(acc, "account_hash", "")
-            if ah == account_hash:
-                if isinstance(acc, dict):
-                    acc_data = acc
-                else:
-                    acc_data = {
-                        "account_hash": acc.account_hash,
-                        "nickname": acc.nickname,
-                        "status": acc.status,
-                        "adspower_profile_id": acc.adspower_profile_id,
-                        "profile_number": acc.profile_number
-                    }
-                break
-        
-        if not acc_data:
-            messagebox.showerror("Error", f"Account not found: {account_hash[:8]}")
+        # Fetch account data via API
+        try:
+            resp = requests.get(f"{self.server_url.get().rstrip('/')}/api/accounts/{account_hash}", timeout=5)
+            if not resp.ok:
+                messagebox.showerror("Error", f"Account not found: {account_hash[:8]}")
+                return
+            acc_data = resp.json()
+            if isinstance(acc_data, tuple) or acc_data.get("error"):
+                messagebox.showerror("Error", f"Account not found: {account_hash[:8]}")
+                return
+        except Exception as e:
+            messagebox.showerror("Error", f"Failed to fetch account: {e}")
             return
         
         # Create edit dialog
