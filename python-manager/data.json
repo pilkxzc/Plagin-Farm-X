@@ -3,7 +3,14 @@
     "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b": {
       "account_hash": "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
       "nickname": null,
-      "status": "active"
+      "status": "active",
+      "adspower_profile_id": null
+    },
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855": {
+      "account_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "nickname": "",
+      "status": "active",
+      "adspower_profile_id": "k18l0sfn"
     }
   },
   "tasks": {

@@ -4,6 +4,7 @@ import threading
 import uuid
 import hashlib
 import json
+import os
 from pathlib import Path
 from collections import deque
 from typing import Dict, Deque, List, Optional, Any
@@ -13,6 +14,12 @@ import concurrent.futures
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from dotenv import load_dotenv
+
+from adspower import AdsPowerClient
+
+# Load environment variables
+load_dotenv()
 
 try:
     import tkinter as tk
@@ -25,6 +32,11 @@ app = FastAPI()
 # logger
 logger = logging.getLogger("manager")
 logging.basicConfig(level=logging.INFO)
+
+# AdsPower client
+adspower_url = os.getenv("ADSPOWER_API_URL", "http://local.adspower.net:50325")
+adspower_key = os.getenv("ADSPOWER_API_KEY", "")
+ads_client = AdsPowerClient(adspower_url, adspower_key) if adspower_key else None
 
 app.add_middleware(
     CORSMiddleware,
@@ -40,6 +52,7 @@ class Account(BaseModel):
     account_hash: str
     nickname: Optional[str] = None
     status: str = "active"
+    adspower_profile_id: Optional[str] = None  # AdsPower user_id
 
 
 class TaskAction(BaseModel):
@@ -369,6 +382,86 @@ async def list_agents():
     return list(state.agent_connections.keys())
 
 
+# AdsPower integration endpoints
+@app.get("/api/adspower/profiles")
+async def list_adspower_profiles():
+    """Get all AdsPower profiles"""
+    if not ads_client:
+        return {"error": "AdsPower not configured"}
+    profiles = ads_client.list_profiles()
+    logger.info(f"API returning {len(profiles)} profiles")
+    return profiles
+
+
+@app.post("/api/adspower/sync")
+async def sync_adspower_profiles():
+    """
+    Sync profiles: open each, extract nickname+hash from extension, register account
+    Returns: list of synced accounts
+    """
+    if not ads_client:
+        return {"error": "AdsPower not configured"}
+    
+    profiles = ads_client.list_profiles()
+    synced = []
+    skipped = []
+    
+    for prof in profiles:
+        user_id = prof.get("user_id")
+        name = prof.get("name", "")
+        
+        # Start profile
+        start_result = ads_client.start_profile(user_id, open_tabs=0)
+        if not start_result:
+            logger.warning(f"Skipping profile {user_id} ({name}) - browser updating or unavailable")
+            skipped.append({"user_id": user_id, "name": name, "reason": "browser_unavailable"})
+            await asyncio.sleep(1)  # Brief pause before next
+            continue
+        
+        # Wait for browser to be ready
+        await asyncio.sleep(5)
+        
+        # TODO: Extract nickname/hash from extension via Chrome DevTools Protocol or storage
+        # For now, we register with profile name as nickname
+        nickname = name
+        account_hash = hashlib.sha256(nickname.lower().encode()).hexdigest()
+        
+        async with state.lock:
+            if account_hash not in state.accounts:
+                state.accounts[account_hash] = Account(
+                    account_hash=account_hash,
+                    nickname=nickname,
+                    status="active",
+                    adspower_profile_id=user_id
+                )
+                state._save()
+                synced.append({"nickname": nickname, "hash": account_hash, "profile_id": user_id})
+        
+        # Close profile
+        ads_client.stop_profile(user_id)
+        await asyncio.sleep(2)  # Longer delay between profiles
+    
+    return {"synced": synced, "skipped": skipped, "total": len(profiles)}
+
+
+@app.get("/api/adspower/profiles/{user_id}/start")
+async def start_adspower_profile(user_id: str):
+    """Open AdsPower profile"""
+    if not ads_client:
+        return {"error": "AdsPower not configured"}
+    result = ads_client.start_profile(user_id)
+    return result or {"error": "failed"}
+
+
+@app.get("/api/adspower/profiles/{user_id}/stop")
+async def stop_adspower_profile(user_id: str):
+    """Close AdsPower profile"""
+    if not ads_client:
+        return {"error": "AdsPower not configured"}
+    success = ads_client.stop_profile(user_id)
+    return {"success": success}
+
+
 @app.delete("/api/accounts/{account_hash}")
 async def delete_account(account_hash: str):
     async with state.lock:
@@ -546,6 +639,23 @@ class GuiApp:
             self.log_box.grid(row=0, column=0, sticky="nsew")
             log_tab.rowconfigure(0, weight=1)
             log_tab.columnconfigure(0, weight=1)
+
+        # AdsPower Profiles tab
+        ads_tab = ttk.Frame(notebook, padding=10)
+        notebook.add(ads_tab, text="AdsPower")
+        
+        ttk.Label(ads_tab, text="AdsPower Profile Sync", font=("", 12, "bold")).grid(row=0, column=0, columnspan=2, sticky="w", pady=4)
+        
+        btn_frame = ttk.Frame(ads_tab)
+        btn_frame.grid(row=1, column=0, columnspan=2, sticky="w", pady=4)
+        ttk.Button(btn_frame, text="List Profiles", command=self.list_adspower_profiles).grid(row=0, column=0, padx=2)
+        ttk.Button(btn_frame, text="Sync All Profiles", command=self.sync_adspower_profiles).grid(row=0, column=1, padx=2)
+        
+        self.ads_profiles_list = tk.Listbox(ads_tab, height=15, width=100) if tk else None
+        if self.ads_profiles_list:
+            self.ads_profiles_list.grid(row=2, column=0, columnspan=2, sticky="nsew", pady=4)
+            ads_tab.rowconfigure(2, weight=1)
+            ads_tab.columnconfigure(0, weight=1)
 
         # Status line
         status_frame = ttk.Frame(self.root, padding=6)
@@ -844,6 +954,51 @@ class GuiApp:
                 )
             self._schedule_status()
 
+        self._run_bg(job)
+
+    def list_adspower_profiles(self) -> None:
+        """List all AdsPower profiles"""
+        def job():
+            resp = self._safe_request_sync("GET", "/api/adspower/profiles")
+            if resp and resp.ok:
+                profiles = resp.json()
+                self.root.after(0, lambda: self._fill_adspower_profiles(profiles))
+            else:
+                self._log("Failed to list AdsPower profiles")
+        self._run_bg(job)
+
+    def _fill_adspower_profiles(self, profiles: List[dict]) -> None:
+        if not self.ads_profiles_list:
+            return
+        self.ads_profiles_list.delete(0, "end")
+        self._log(f"GUI received and displaying {len(profiles)} profiles")
+        for prof in profiles:
+            user_id = prof.get("user_id", "")
+            name = prof.get("name", "")
+            serial = prof.get("serial_number", "")
+            self.ads_profiles_list.insert("end", f"{user_id} | {name} | Serial: {serial}")
+
+    def sync_adspower_profiles(self) -> None:
+        """Sync all AdsPower profiles: open each, extract data, register"""
+        def job():
+            self._log("Starting AdsPower profile sync...")
+            resp = self._safe_request_sync("POST", "/api/adspower/sync")
+            if resp and resp.ok:
+                result = resp.json()
+                synced = result.get("synced", [])
+                skipped = result.get("skipped", [])
+                total = result.get("total", 0)
+                self._log(f"Sync complete: {len(synced)}/{total} profiles synced")
+                for s in synced:
+                    self._log(f"  ✓ {s['nickname']} | {s['hash'][:8]} | profile {s['profile_id']}")
+                if skipped:
+                    self._log(f"Skipped {len(skipped)} profiles (browser updating or unavailable):")
+                    for sk in skipped:
+                        self._log(f"  ✗ {sk['name']} ({sk['user_id']}) - {sk['reason']}")
+                self.refresh_accounts()
+                self._refresh_task_accounts()
+            else:
+                self._log("Sync failed")
         self._run_bg(job)
 
 
