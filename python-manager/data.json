@@ -1155,11 +1155,12 @@
       "status": "active",
       "adspower_profile_id": "kyowi6e",
       "profile_number": 92,
-      "last_used": "2026-01-07T00:35:28.789165",
-      "today_uses": 1,
-      "total_uses": 1,
+      "last_used": "2026-01-07T02:51:29.971157",
+      "today_uses": 2,
+      "total_uses": 2,
       "executed_links": [
-        "https://x.com/FrinandaShaumi/status/2008538891616161905"
+        "https://x.com/FrinandaShaumi/status/2008538891616161905",
+        "https://x.com/megymin_xz/status/2003640549585395778"
       ]
     },
     "7dc05f90e0f62e9080b18b34324cdffa3c58ce97988ef0d41692716f03ec917f": {
@@ -1300,12 +1301,13 @@
       "status": "active",
       "adspower_profile_id": "kyowi6s",
       "profile_number": 104,
-      "last_used": "2026-01-07T02:49:17.416970",
-      "today_uses": 2,
-      "total_uses": 2,
+      "last_used": "2026-01-07T02:52:16.818136",
+      "today_uses": 3,
+      "total_uses": 3,
       "executed_links": [
         "https://x.com/megymin_xz/status/2008126682386026643",
-        "https://x.com/megymin_xz/status/2003776984833216908"
+        "https://x.com/megymin_xz/status/2003776984833216908",
+        "https://x.com/megymin_xz/status/2003640549585395778"
       ]
     },
     "e10aee29a6f122b7894dacc185c28f7efdb750eb3aaa0b28f73764fbf5eabb16": {
@@ -2172,6 +2174,30 @@
         "https://x.com/megymin_xz/status/2003775344491245851"
       ],
       "thread_id": 1205
+    },
+    {
+      "message_id": 2478,
+      "chat_id": -1002823041965,
+      "chat_title": "Ambassadors - \u0425",
+      "sender_name": "pilkxz",
+      "text": "https://x.com/megymin_xz/status/2003640549585395778?s=20",
+      "date": "2026-01-07T00:51:04+00:00",
+      "x_links": [
+        "https://x.com/megymin_xz/status/2003640549585395778"
+      ],
+      "thread_id": 1205
+    },
+    {
+      "message_id": 2480,
+      "chat_id": -1002823041965,
+      "chat_title": "Ambassadors - \u0425",
+      "sender_name": "Diana",
+      "text": "https://x.com/Carra_Cedo/status/2008695647718035524?",
+      "date": "2026-01-07T00:51:51+00:00",
+      "x_links": [
+        "https://x.com/Carra_Cedo/status/2008695647718035524"
+      ],
+      "thread_id": 1867
     }
   ],
   "telegram_chats": {},
@@ -2199,9 +2225,9 @@
       "filter_from_users": [],
       "max_links_per_hour": 10,
       "max_links_per_day": 50,
-      "links_processed_today": 12,
-      "links_processed_total": 12,
-      "last_link_at": "2026-01-07T02:45:31.013706",
+      "links_processed_today": 14,
+      "links_processed_total": 14,
+      "last_link_at": "2026-01-07T02:51:50.613920",
       "last_reset_date": "2026-01-07",
       "error": null
     }

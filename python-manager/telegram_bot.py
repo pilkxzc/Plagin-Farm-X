@@ -562,8 +562,10 @@ class TelegramBotManager:
         Returns:
             Message ID if sent successfully, None otherwise
         """
+        logger.info(f"send_reply called: chat={chat_id}, is_running={self.is_running}")
+        
         if not self.bot or not self.is_running:
-            logger.warning("Cannot send reply: bot not running")
+            logger.warning(f"Cannot send reply: bot={bool(self.bot)}, is_running={self.is_running}")
             return None
         
         try:
@@ -573,6 +575,7 @@ class TelegramBotManager:
                 reply_to_message_id=reply_to_message_id,
                 parse_mode=parse_mode
             )
+            logger.info(f"Sent message to chat {chat_id}, got message_id={msg.message_id}")
             return msg.message_id
         except Exception as e:
             logger.error(f"Failed to send reply: {e}")
@@ -592,8 +595,10 @@ class TelegramBotManager:
         Returns:
             True if edited successfully
         """
+        logger.info(f"edit_message called: chat={chat_id}, msg_id={message_id}, is_running={self.is_running}, bot={bool(self.bot)}")
+        
         if not self.bot or not self.is_running:
-            logger.warning("Cannot edit message: bot not running")
+            logger.warning(f"Cannot edit message: bot={bool(self.bot)}, is_running={self.is_running}")
             return False
         
         try:
@@ -603,11 +608,14 @@ class TelegramBotManager:
                 text=text,
                 parse_mode=parse_mode
             )
+            logger.info(f"Successfully edited message {message_id}")
             return True
         except Exception as e:
             # Ignore "message is not modified" error
             if "message is not modified" not in str(e).lower():
                 logger.error(f"Failed to edit message: {e}")
+            else:
+                logger.debug(f"Message {message_id} not modified (same content)")
             return False
     
     def send_reply_sync(self, chat_id: int, text: str, reply_to_message_id: int = None) -> bool:

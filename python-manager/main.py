@@ -295,6 +295,9 @@ state = State()
 # Global GUI app reference for logging
 _gui_app = None
 
+# Global Telegram bot manager reference (set when bot starts)
+_tg_bot_manager = None
+
 # Active browsers tracker
 active_browsers: Dict[str, str] = {}  # account_hash -> adspower_profile_id
 
@@ -816,15 +819,15 @@ async def send_telegram_failure(execution: LinkExecution, error: str) -> None:
 
 async def send_telegram_progress(execution: LinkExecution, current: int, total: int) -> None:
     """Send or update progress message in Telegram"""
-    global _gui_app
+    global _tg_bot_manager
     
     logger.info(f"send_telegram_progress called: {current}/{total} for {execution.id}, msg_id={execution.progress_message_id}")
     
-    if not _gui_app or not _gui_app.tg_bot_manager:
-        logger.warning("send_telegram_progress: no gui_app or tg_bot_manager")
+    if not _tg_bot_manager:
+        logger.warning("send_telegram_progress: no tg_bot_manager")
         return
     
-    if not _gui_app.tg_bot_manager.is_running:
+    if not _tg_bot_manager.is_running:
         logger.warning("send_telegram_progress: bot not running")
         return
     
@@ -872,7 +875,7 @@ async def send_telegram_progress(execution: LinkExecution, current: int, total: 
         # If we have a progress_message_id, edit the existing message
         if execution.progress_message_id:
             logger.info(f"Editing message {execution.progress_message_id} in chat {execution.source_chat_id}")
-            result = await _gui_app.tg_bot_manager.edit_message(
+            result = await _tg_bot_manager.edit_message(
                 execution.source_chat_id,
                 execution.progress_message_id,
                 message
@@ -881,7 +884,7 @@ async def send_telegram_progress(execution: LinkExecution, current: int, total: 
         else:
             logger.info(f"No progress_message_id, sending new message to chat {execution.source_chat_id}")
             # Send new message and save its ID for future edits
-            msg_id = await _gui_app.tg_bot_manager.send_reply(
+            msg_id = await _tg_bot_manager.send_reply(
                 execution.source_chat_id,
                 message
             )
@@ -892,6 +895,8 @@ async def send_telegram_progress(execution: LinkExecution, current: int, total: 
                         state.link_executions[execution.id].progress_message_id = msg_id
                         state._save()
                 logger.info(f"Saved new progress message ID {msg_id} for {execution.id}")
+    except Exception as e:
+        logger.warning(f"Failed to send/edit TG progress: {e}")
     except Exception as e:
         logger.warning(f"Failed to send/edit TG progress: {e}")
 
@@ -3688,6 +3693,10 @@ class GuiApp:
                 asyncio.set_event_loop(loop)
                 
                 self.tg_bot_manager = get_bot_manager()
+                
+                # Set global reference for progress updates from execution thread
+                global _tg_bot_manager
+                _tg_bot_manager = self.tg_bot_manager
                 
                 # Set callbacks
                 self.tg_bot_manager.on_new_message = self._tg_on_new_message
