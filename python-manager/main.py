@@ -2301,11 +2301,53 @@ class GuiApp:
         self.sync_status_label = tk.StringVar(value="Ready")
         ttk.Label(ads_tab, textvariable=self.sync_status_label).grid(row=3, column=0, columnspan=2, sticky="w", pady=2)
         
-        self.ads_profiles_list = tk.Listbox(ads_tab, height=12, width=100) if tk else None
+        self.ads_profiles_list = tk.Listbox(ads_tab, height=8, width=100) if tk else None
         if self.ads_profiles_list:
             self.ads_profiles_list.grid(row=4, column=0, columnspan=2, sticky="nsew", pady=4)
             ads_tab.rowconfigure(4, weight=1)
             ads_tab.columnconfigure(0, weight=1)
+
+        # === Bulk Proxy Update Section ===
+        ttk.Separator(ads_tab, orient="horizontal").grid(row=5, column=0, columnspan=2, sticky="ew", pady=10)
+        
+        ttk.Label(ads_tab, text="🔄 Bulk Proxy Update", font=("", 12, "bold")).grid(row=6, column=0, columnspan=2, sticky="w", pady=4)
+        ttk.Label(ads_tab, text="Paste proxies below (one per line). Profile 1 → Line 1, Profile 2 → Line 2, etc.", foreground="gray").grid(row=7, column=0, columnspan=2, sticky="w")
+        ttk.Label(ads_tab, text="Formats: host:port:user:pass | socks5://user:pass@host:port | host:port", foreground="gray").grid(row=8, column=0, columnspan=2, sticky="w")
+        
+        # Proxy text area
+        proxy_frame = ttk.Frame(ads_tab)
+        proxy_frame.grid(row=9, column=0, columnspan=2, sticky="nsew", pady=4)
+        
+        self.proxy_text = tk.Text(proxy_frame, height=8, width=80) if tk else None
+        proxy_scrollbar = ttk.Scrollbar(proxy_frame, orient="vertical")
+        if self.proxy_text:
+            self.proxy_text.grid(row=0, column=0, sticky="nsew")
+            proxy_scrollbar.grid(row=0, column=1, sticky="ns")
+            self.proxy_text.config(yscrollcommand=proxy_scrollbar.set)
+            proxy_scrollbar.config(command=self.proxy_text.yview)
+            proxy_frame.rowconfigure(0, weight=1)
+            proxy_frame.columnconfigure(0, weight=1)
+        
+        # Proxy update buttons
+        proxy_btn_frame = ttk.Frame(ads_tab)
+        proxy_btn_frame.grid(row=10, column=0, columnspan=2, sticky="w", pady=4)
+        
+        self.proxy_update_btn = ttk.Button(proxy_btn_frame, text="📤 Apply Proxies to All Profiles", command=self._bulk_update_proxies)
+        self.proxy_update_btn.grid(row=0, column=0, padx=2)
+        
+        ttk.Button(proxy_btn_frame, text="📋 Load from File", command=self._load_proxies_from_file).grid(row=0, column=1, padx=2)
+        ttk.Button(proxy_btn_frame, text="🚫 Clear All Proxies", command=self._clear_all_proxies).grid(row=0, column=2, padx=2)
+        
+        # Proxy update progress
+        self.proxy_progress = ttk.Progressbar(ads_tab, mode='determinate', length=400) if tk else None
+        if self.proxy_progress:
+            self.proxy_progress.grid(row=11, column=0, columnspan=2, sticky="we", pady=4)
+        
+        self.proxy_status_label = tk.StringVar(value="")
+        ttk.Label(ads_tab, textvariable=self.proxy_status_label).grid(row=12, column=0, columnspan=2, sticky="w", pady=2)
+        
+        # Make rows expandable
+        ads_tab.rowconfigure(9, weight=1)
 
         # Telegram tab
         self._build_telegram_tab(notebook)
@@ -2818,6 +2860,156 @@ class GuiApp:
             name = prof.get("name", "")
             serial = prof.get("serial_number", "")
             self.ads_profiles_list.insert("end", f"{user_id} | {name} | Serial: {serial}")
+
+    def _bulk_update_proxies(self) -> None:
+        """Apply proxies from text area to AdsPower profiles in order"""
+        def job():
+            # Get proxy text
+            proxy_text = self.proxy_text.get("1.0", "end").strip()
+            if not proxy_text:
+                self._log("⚠ No proxies entered. Paste proxy list first.")
+                self.proxy_status_label.set("No proxies entered")
+                return
+            
+            # Parse proxy lines
+            proxy_lines = [line.strip() for line in proxy_text.split("\n") if line.strip()]
+            if not proxy_lines:
+                self._log("⚠ No valid proxy lines found")
+                self.proxy_status_label.set("No valid proxies")
+                return
+            
+            self._log(f"🔒 Starting proxy update for {len(proxy_lines)} proxies...")
+            self.proxy_status_label.set("Fetching profiles...")
+            self.root.update()
+            
+            try:
+                # Get profiles using global client
+                profiles = ads_client.list_profiles()
+                if not profiles:
+                    self._log("✗ Failed to fetch AdsPower profiles")
+                    self.proxy_status_label.set("Failed to fetch profiles")
+                    return
+                
+                # Sort profiles by serial_number
+                profiles = sort_profiles(profiles)
+                self._log(f"Found {len(profiles)} profiles")
+                
+                # Setup progress bar
+                total_proxies = min(len(proxy_lines), len(profiles))
+                if self.proxy_progress:
+                    self.proxy_progress['maximum'] = total_proxies
+                    self.proxy_progress['value'] = 0
+                
+                # Callback to update progress
+                def progress_callback(current, total, name, success, message):
+                    if self.proxy_progress:
+                        self.proxy_progress['value'] = current
+                    self.proxy_status_label.set(f"[{current}/{total}] {name}")
+                    self.root.update()
+                
+                # Apply proxies using client method
+                result = ads_client.bulk_update_proxies(profiles, proxy_lines, callback=progress_callback)
+                
+                # Update progress to 100%
+                if self.proxy_progress:
+                    self.proxy_progress['value'] = total_proxies
+                
+                # Log results
+                success_count = result.get("success", 0)
+                failed_count = result.get("failed", 0)
+                skipped_count = result.get("skipped", 0)
+                
+                self._log(f"✓ Proxy update complete:")
+                self._log(f"  • Updated: {success_count}")
+                self._log(f"  • Failed: {failed_count}")
+                self._log(f"  • Skipped: {skipped_count}")
+                
+                # Show failed details
+                for detail in result.get("details", []):
+                    if detail.get("status") == "failed":
+                        self._log(f"  ✗ #{detail.get('serial')} {detail.get('name')}: {detail.get('message')}")
+                
+                status = f"Done: {success_count} updated, {failed_count} failed, {skipped_count} skipped"
+                self.proxy_status_label.set(status)
+                
+            except Exception as e:
+                self._log(f"✗ Error applying proxies: {e}")
+                self.proxy_status_label.set(f"Error: {e}")
+        
+        self._run_bg(job)
+
+    def _load_proxies_from_file(self) -> None:
+        """Load proxies from a text file"""
+        from tkinter import filedialog
+        filepath = filedialog.askopenfilename(
+            title="Select Proxy File",
+            filetypes=[("Text files", "*.txt"), ("All files", "*.*")]
+        )
+        if filepath:
+            try:
+                with open(filepath, "r", encoding="utf-8") as f:
+                    content = f.read()
+                self.proxy_text.delete("1.0", "end")
+                self.proxy_text.insert("1.0", content)
+                lines = [l for l in content.split("\n") if l.strip()]
+                self._log(f"✓ Loaded {len(lines)} proxies from {filepath}")
+                self.proxy_status_label.set(f"Loaded {len(lines)} proxies")
+            except Exception as e:
+                self._log(f"✗ Failed to load proxies: {e}")
+                self.proxy_status_label.set(f"Error loading file")
+
+    def _clear_all_proxies(self) -> None:
+        """Clear proxies from all AdsPower profiles"""
+        from tkinter import messagebox
+        if not messagebox.askyesno("Confirm", "This will remove proxies from ALL AdsPower profiles. Continue?"):
+            return
+        
+        def job():
+            self._log("🚫 Clearing all proxies from profiles...")
+            self.proxy_status_label.set("Clearing proxies...")
+            self.root.update()
+            
+            try:
+                # Get profiles using global client
+                profiles = ads_client.list_profiles()
+                if not profiles:
+                    self._log("✗ Failed to fetch profiles")
+                    return
+                
+                profiles = sort_profiles(profiles)
+                total = len(profiles)
+                
+                if self.proxy_progress:
+                    self.proxy_progress['maximum'] = total
+                    self.proxy_progress['value'] = 0
+                
+                cleared = 0
+                failed = 0
+                
+                for i, profile in enumerate(profiles):
+                    user_id = profile.get("user_id")
+                    name = profile.get("name", user_id)
+                    
+                    self.proxy_status_label.set(f"[{i+1}/{total}] {name}")
+                    if self.proxy_progress:
+                        self.proxy_progress['value'] = i + 1
+                    self.root.update()
+                    
+                    # Clear proxy by setting empty config
+                    success = ads_client.update_profile_proxy(user_id, "")
+                    if success:
+                        cleared += 1
+                    else:
+                        failed += 1
+                
+                self._log(f"✓ Proxy clear complete: {cleared} cleared, {failed} failed")
+                self.proxy_status_label.set(f"Cleared {cleared} profiles")
+                
+            except Exception as e:
+                self._log(f"✗ Error clearing proxies: {e}")
+                self.proxy_status_label.set(f"Error: {e}")
+        
+        self._run_bg(job)
 
     def sync_adspower_profiles(self, skip_disabled: bool = False) -> None:
         """Sync all AdsPower profiles synchronously with progress bar

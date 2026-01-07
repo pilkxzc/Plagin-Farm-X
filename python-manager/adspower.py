@@ -153,6 +153,239 @@ class AdsPowerClient:
         payload.update(kwargs)
         data = self._request("POST", "/api/v1/user/update", json=payload)
         return data.get("code") == 0
+
+    def update_proxy(self, user_id: str, proxy_string: str) -> bool:
+        """
+        Update proxy for a profile.
+        
+        Proxy format: type://user:pass@host:port or host:port:user:pass or host:port
+        Supported types: http, https, socks5
+        
+        Examples:
+        - socks5://user:pass@1.2.3.4:1080
+        - http://user:pass@proxy.com:8080
+        - 1.2.3.4:8080:username:password
+        - 1.2.3.4:8080
+        """
+        proxy_string = proxy_string.strip()
+        if not proxy_string:
+            # Empty = no proxy
+            return self.update_profile(user_id, user_proxy_config={"proxy_soft": "no_proxy"})
+        
+        # Parse proxy string
+        proxy_config = self._parse_proxy_string(proxy_string)
+        if not proxy_config:
+            logger.warning(f"Invalid proxy format: {proxy_string}")
+            return False
+        
+        return self.update_profile(user_id, user_proxy_config=proxy_config)
+    
+    def _parse_proxy_string(self, proxy_string: str) -> Optional[Dict[str, Any]]:
+        """
+        Parse various proxy formats into AdsPower proxy config.
+        
+        Formats supported:
+        1. protocol://user:pass@host:port (full URL)
+        2. protocol://host:port (URL without auth)
+        3. host:port:user:pass (simple format with auth)
+        4. host:port (simple format without auth)
+        """
+        import re
+        
+        proxy_string = proxy_string.strip()
+        
+        # Default values
+        proxy_type = "http"  # http, https, socks5
+        host = ""
+        port = ""
+        user = ""
+        password = ""
+        
+        # Format 1 & 2: URL format (protocol://...)
+        url_match = re.match(
+            r'^(https?|socks5)://(?:([^:@]+):([^@]+)@)?([^:]+):(\d+)$',
+            proxy_string,
+            re.IGNORECASE
+        )
+        if url_match:
+            proxy_type = url_match.group(1).lower()
+            if proxy_type == "https":
+                proxy_type = "http"  # AdsPower uses "http" for both
+            user = url_match.group(2) or ""
+            password = url_match.group(3) or ""
+            host = url_match.group(4)
+            port = url_match.group(5)
+        else:
+            # Format 3 & 4: Simple format (host:port or host:port:user:pass)
+            parts = proxy_string.split(":")
+            if len(parts) == 2:
+                # host:port
+                host, port = parts
+            elif len(parts) == 4:
+                # host:port:user:pass
+                host, port, user, password = parts
+            elif len(parts) == 3:
+                # Could be host:port:user (incomplete) - treat as invalid
+                logger.warning(f"Ambiguous proxy format (3 parts): {proxy_string}")
+                return None
+            else:
+                logger.warning(f"Cannot parse proxy: {proxy_string}")
+                return None
+        
+        # Validate
+        if not host or not port:
+            return None
+        
+        try:
+            port_int = int(port)
+            if port_int < 1 or port_int > 65535:
+                return None
+        except ValueError:
+            return None
+        
+        # Build AdsPower proxy config
+        config: Dict[str, Any] = {
+            "proxy_soft": proxy_type if proxy_type == "socks5" else "other",
+            "proxy_type": proxy_type,
+            "proxy_host": host,
+            "proxy_port": port,
+        }
+        
+        if user:
+            config["proxy_user"] = user
+        if password:
+            config["proxy_password"] = password
+        
+        return config
+
+    def update_profile_proxy(self, user_id: str, proxy_string: str) -> bool:
+        """
+        Update proxy for a single profile.
+        
+        Args:
+            user_id: The AdsPower profile user_id
+            proxy_string: Proxy string (e.g., "socks5://user:pass@ip:port") or empty to clear
+        
+        Returns:
+            True if successful, False otherwise
+        """
+        try:
+            if proxy_string:
+                proxy_config = self.parse_proxy_string(proxy_string)
+                if not proxy_config:
+                    logger.warning(f"Invalid proxy format: {proxy_string}")
+                    return False
+            else:
+                # Clear proxy - set to no_proxy
+                proxy_config = {
+                    "proxy_soft": "no_proxy"
+                }
+            
+            # Update profile via AdsPower API
+            payload = {
+                "user_id": user_id,
+                "user_proxy_config": proxy_config
+            }
+            
+            response = requests.post(
+                f"{self.base_url}/api/v1/user/update",
+                json=payload,
+                timeout=10
+            )
+            
+            if response.ok:
+                data = response.json()
+                if data.get("code") == 0:
+                    return True
+                else:
+                    logger.warning(f"API error updating proxy: {data.get('msg')}")
+                    return False
+            else:
+                logger.warning(f"HTTP error updating proxy: {response.status_code}")
+                return False
+                
+        except Exception as e:
+            logger.error(f"Error updating proxy for {user_id}: {e}")
+            return False
+
+    def bulk_update_proxies(self, profiles: List[Dict[str, Any]], proxy_list: List[str], 
+                           callback=None) -> Dict[str, Any]:
+        """
+        Update proxies for multiple profiles.
+        Profile N gets proxy from line N (0-indexed).
+        
+        Args:
+            profiles: List of profile dicts with 'user_id' and optionally 'serial_number'
+            proxy_list: List of proxy strings (one per line)
+            callback: Optional callback(current, total, profile_name, success, message)
+        
+        Returns:
+            {"success": count, "failed": count, "skipped": count, "details": [...]}
+        """
+        results = {
+            "success": 0,
+            "failed": 0,
+            "skipped": 0,
+            "details": []
+        }
+        
+        total = len(profiles)
+        
+        for i, profile in enumerate(profiles):
+            user_id = profile.get("user_id")
+            name = profile.get("name", user_id)
+            serial = profile.get("serial_number", i + 1)
+            
+            # Get proxy for this profile (by index)
+            if i < len(proxy_list):
+                proxy = proxy_list[i].strip()
+            else:
+                proxy = ""  # No proxy for this profile
+            
+            if callback:
+                callback(i + 1, total, f"#{serial} {name}", None, f"Setting proxy...")
+            
+            if not proxy:
+                # Skip empty proxy lines
+                results["skipped"] += 1
+                results["details"].append({
+                    "user_id": user_id,
+                    "name": name,
+                    "serial": serial,
+                    "status": "skipped",
+                    "message": "Empty proxy line"
+                })
+                if callback:
+                    callback(i + 1, total, f"#{serial} {name}", None, "Skipped (empty)")
+                continue
+            
+            # Update proxy
+            success = self.update_proxy(user_id, proxy)
+            
+            if success:
+                results["success"] += 1
+                results["details"].append({
+                    "user_id": user_id,
+                    "name": name,
+                    "serial": serial,
+                    "status": "success",
+                    "proxy": proxy[:30] + "..." if len(proxy) > 30 else proxy
+                })
+                if callback:
+                    callback(i + 1, total, f"#{serial} {name}", True, "✓ Proxy set")
+            else:
+                results["failed"] += 1
+                results["details"].append({
+                    "user_id": user_id,
+                    "name": name,
+                    "serial": serial,
+                    "status": "failed",
+                    "proxy": proxy[:30] + "..." if len(proxy) > 30 else proxy
+                })
+                if callback:
+                    callback(i + 1, total, f"#{serial} {name}", False, "✗ Failed")
+        
+        return results
     
     def install_extension(self, user_id: str, debug_port: Optional[int] = None, retries: int = 3) -> bool:
         """
