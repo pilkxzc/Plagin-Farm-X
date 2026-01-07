@@ -11,6 +11,8 @@ from typing import Optional, Callable, List, Dict, Any
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
 
+import aiohttp
+
 # python-telegram-bot library
 from telegram import Update, Bot, Message
 from telegram.ext import (
@@ -142,11 +144,12 @@ class TelegramBotManager:
         return unique_links
     
     def _load_history(self) -> None:
-        """Load message and chat history from server"""
-        import requests
+        """Load message and chat history from server (sync wrapper)"""
+        # Run async load in sync context
         try:
+            import requests
             # Load chats
-            resp = requests.get(f"{self.api_url}/api/telegram/chats", timeout=5)
+            resp = requests.get(f"{self.api_url}/api/telegram/chats", timeout=15)
             if resp.ok:
                 chats = resp.json()
                 for chat in chats:
@@ -160,7 +163,7 @@ class TelegramBotManager:
                 logger.info(f"Loaded {len(self.chats)} chats from history")
             
             # Load messages
-            resp = requests.get(f"{self.api_url}/api/telegram/messages?limit=500", timeout=5)
+            resp = requests.get(f"{self.api_url}/api/telegram/messages?limit=500", timeout=15)
             if resp.ok:
                 messages = resp.json()
                 for msg_data in messages:
@@ -191,29 +194,67 @@ class TelegramBotManager:
         except Exception as e:
             logger.warning(f"Failed to load history: {e}")
     
-    def _save_message(self, message: TelegramMessage) -> None:
-        """Save a message to server"""
-        import requests
+    async def _async_save_message(self, message: TelegramMessage) -> None:
+        """Save a message to server asynchronously"""
         try:
-            requests.post(
-                f"{self.api_url}/api/telegram/save-message",
-                json=message.to_dict(),
-                timeout=2
-            )
+            timeout = aiohttp.ClientTimeout(total=5)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                await session.post(
+                    f"{self.api_url}/api/telegram/save-message",
+                    json=message.to_dict()
+                )
         except Exception as e:
             logger.debug(f"Failed to save message: {e}")
     
-    def _save_chat(self, chat: ChatInfo) -> None:
-        """Save a chat to server"""
-        import requests
-        try:
-            requests.post(
-                f"{self.api_url}/api/telegram/save-chat",
-                json=chat.to_dict(),
-                timeout=2
+    def _save_message(self, message: TelegramMessage) -> None:
+        """Save a message to server (fire and forget async)"""
+        if self.event_loop and self.event_loop.is_running():
+            asyncio.run_coroutine_threadsafe(
+                self._async_save_message(message),
+                self.event_loop
             )
+        else:
+            # Fallback to sync
+            import requests
+            try:
+                requests.post(
+                    f"{self.api_url}/api/telegram/save-message",
+                    json=message.to_dict(),
+                    timeout=5
+                )
+            except Exception as e:
+                logger.debug(f"Failed to save message: {e}")
+    
+    async def _async_save_chat(self, chat: ChatInfo) -> None:
+        """Save a chat to server asynchronously"""
+        try:
+            timeout = aiohttp.ClientTimeout(total=5)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                await session.post(
+                    f"{self.api_url}/api/telegram/save-chat",
+                    json=chat.to_dict()
+                )
         except Exception as e:
             logger.debug(f"Failed to save chat: {e}")
+    
+    def _save_chat(self, chat: ChatInfo) -> None:
+        """Save a chat to server (fire and forget async)"""
+        if self.event_loop and self.event_loop.is_running():
+            asyncio.run_coroutine_threadsafe(
+                self._async_save_chat(chat),
+                self.event_loop
+            )
+        else:
+            # Fallback to sync
+            import requests
+            try:
+                requests.post(
+                    f"{self.api_url}/api/telegram/save-chat",
+                    json=chat.to_dict(),
+                    timeout=5
+                )
+            except Exception as e:
+                logger.debug(f"Failed to save chat: {e}")
     
     async def start(self, bot_token: str) -> bool:
         """
@@ -599,7 +640,6 @@ class TelegramBotManager:
     
     async def _send_link_acknowledgment(self, message, x_links: List[str]) -> None:
         """Send acknowledgment when X.com link is detected (only if NOT monitored)"""
-        import requests
         
         chat_id = message.chat.id
         
@@ -607,24 +647,23 @@ class TelegramBotManager:
             # Wait a bit for GUI to check and potentially create execution
             await asyncio.sleep(1.5)
             
-            # Check if chat has active monitor settings
-            # Use longer timeout and retry logic
+            # Check if chat has active monitor settings using async HTTP
             has_active_monitor = None  # None = unknown (request failed)
             
-            for attempt in range(3):
-                try:
-                    resp = requests.get(f"{self.api_url}/api/chat-monitor/{chat_id}", timeout=10)
-                    if resp.ok:
-                        data = resp.json()
-                        if data and isinstance(data, dict) and data.get("chat_id"):
-                            has_active_monitor = data.get("enabled", False)
-                        else:
-                            has_active_monitor = False
-                        break  # Success, exit retry loop
-                except Exception as e:
-                    logger.warning(f"Attempt {attempt + 1}/3 failed to check monitor settings: {e}")
-                    if attempt < 2:
-                        await asyncio.sleep(1)  # Wait before retry
+            try:
+                timeout = aiohttp.ClientTimeout(total=10)
+                async with aiohttp.ClientSession(timeout=timeout) as session:
+                    async with session.get(f"{self.api_url}/api/chat-monitor/{chat_id}") as resp:
+                        if resp.status == 200:
+                            data = await resp.json()
+                            if data and isinstance(data, dict) and data.get("chat_id"):
+                                has_active_monitor = data.get("enabled", False)
+                            else:
+                                has_active_monitor = False
+            except asyncio.TimeoutError:
+                logger.warning(f"Timeout checking monitor settings for chat {chat_id}")
+            except Exception as e:
+                logger.warning(f"Failed to check monitor settings: {e}")
             
             # If request failed (None), assume monitoring is active and don't send message
             # This prevents false "not configured" messages when server is busy

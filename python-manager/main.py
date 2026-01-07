@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager, suppress
 from typing import Dict, Deque, List, Optional, Any
 
 import requests
+import aiohttp
 import concurrent.futures
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -382,11 +383,19 @@ async def execute_link_actions(execution_id: str) -> None:
             return
         
         execution.status = "running"
-        execution.started_at = datetime.now().isoformat()
+        if not execution.started_at:
+            execution.started_at = datetime.now().isoformat()
         execution.logs.append(f"Started execution for {execution.link}")
         state._save()
     
-    await broadcast_log(f"🚀 Starting execution: {execution.link}")
+    # Check if this is a resume (already has some executed/failed accounts)
+    is_resume = len(execution.executed_accounts) > 0 or len(execution.failed_accounts) > 0
+    already_processed = set(execution.executed_accounts + execution.failed_accounts)
+    
+    if is_resume:
+        await broadcast_log(f"🔄 Resuming execution: {execution.link} ({len(already_processed)} already processed)")
+    else:
+        await broadcast_log(f"🚀 Starting execution: {execution.link}")
     
     try:
         # Get available accounts
@@ -396,7 +405,21 @@ async def execute_link_actions(execution_id: str) -> None:
             execution.accounts_mode
         )
         
-        if not accounts:
+        # Filter out already processed accounts (for resume)
+        if already_processed:
+            accounts = [acc for acc in accounts if acc.account_hash not in already_processed]
+            # Also need to get more accounts to fill the gap
+            if len(accounts) < (execution.accounts_count - len(already_processed)):
+                # Try to get additional accounts
+                extra = get_available_accounts(
+                    execution.link,
+                    execution.accounts_count * 2,  # Get more to filter
+                    execution.accounts_mode
+                )
+                extra = [acc for acc in extra if acc.account_hash not in already_processed and acc not in accounts]
+                accounts.extend(extra[:execution.accounts_count - len(already_processed) - len(accounts)])
+        
+        if not accounts and not already_processed:
             async with state.lock:
                 execution.status = "failed"
                 execution.error = "No available accounts"
@@ -405,22 +428,34 @@ async def execute_link_actions(execution_id: str) -> None:
             await broadcast_log(f"❌ No available accounts for {execution.link}")
             return
         
-        await broadcast_log(f"📋 Found {len(accounts)} accounts for execution")
+        total_accounts = len(accounts) + len(already_processed)
+        await broadcast_log(f"📋 Found {len(accounts)} accounts for execution (total: {total_accounts})")
         
         settings = state.execution_settings
         today = get_today_date()
         
-        for idx, acc in enumerate(accounts, 1):
+        # Start from where we left off
+        start_idx = len(already_processed)
+        
+        for idx, acc in enumerate(accounts, start_idx + 1):
             if not ads_client:
                 await broadcast_log("❌ AdsPower not configured")
                 break
             
             async with state.lock:
                 execution.current_account = acc.account_hash
-                execution.logs.append(f"Processing account {idx}/{len(accounts)}: {acc.nickname}")
+                execution.logs.append(f"Processing account {idx}/{total_accounts}: {acc.nickname}")
                 state._save()
             
-            await broadcast_log(f"▶ [{idx}/{len(accounts)}] {acc.nickname} ({acc.adspower_profile_id})")
+            await broadcast_log(f"▶ [{idx}/{total_accounts}] {acc.nickname} ({acc.adspower_profile_id})")
+            
+            # Send progress update to Telegram at the START of each account
+            if execution.source == "telegram" and execution.source_chat_id:
+                async with state.lock:
+                    current_exec = state.link_executions.get(execution_id)
+                if current_exec:
+                    # Pass idx-1 as current because this account is not done yet
+                    await send_telegram_progress(current_exec, idx - 1, total_accounts)
             
             # Check concurrent browser limit
             while len(active_browsers) >= settings.max_concurrent_browsers:
@@ -618,15 +653,17 @@ async def execute_link_actions(execution_id: str) -> None:
                     except:
                         pass
                 
-                # Delay between accounts
-                if idx < len(accounts):
+                # Send progress update AFTER each account completes
+                if execution.source == "telegram" and execution.source_chat_id:
+                    async with state.lock:
+                        current_exec = state.link_executions.get(execution_id)
+                    if current_exec:
+                        await send_telegram_progress(current_exec, idx, total_accounts)
+                
+                # Delay between accounts (not after last one)
+                if idx < total_accounts:
                     delay = random.randint(settings.delay_between_accounts_min, settings.delay_between_accounts_max)
                     await broadcast_log(f"  ⏳ Waiting {delay}s before next account...")
-                    
-                    # Send progress update to Telegram (edit progress message)
-                    if execution.source == "telegram" and execution.source_chat_id:
-                        await send_telegram_progress(execution, idx, len(accounts))
-                    
                     await asyncio.sleep(delay)
         
         # Mark as completed
@@ -640,8 +677,12 @@ async def execute_link_actions(execution_id: str) -> None:
         await broadcast_log(f"✅ Execution completed: {len(execution.executed_accounts)} success, {len(execution.failed_accounts)} failed")
         
         # Send completion message to Telegram if source was telegram
+        # Re-fetch to get updated progress_message_id
         if execution.source == "telegram" and execution.source_chat_id:
-            await send_telegram_completion(execution)
+            async with state.lock:
+                current_exec = state.link_executions.get(execution_id)
+            if current_exec:
+                await send_telegram_completion(current_exec)
         
     except Exception as e:
         async with state.lock:
@@ -652,8 +693,12 @@ async def execute_link_actions(execution_id: str) -> None:
         await broadcast_log(f"❌ Execution failed: {e}")
         
         # Send failure message to Telegram
+        # Re-fetch to get updated progress_message_id
         if execution.source == "telegram" and execution.source_chat_id:
-            await send_telegram_failure(execution, str(e))
+            async with state.lock:
+                current_exec = state.link_executions.get(execution_id)
+            if current_exec:
+                await send_telegram_failure(current_exec, str(e))
 
 
 async def send_telegram_completion(execution: LinkExecution) -> None:
@@ -772,10 +817,19 @@ async def send_telegram_failure(execution: LinkExecution, error: str) -> None:
 async def send_telegram_progress(execution: LinkExecution, current: int, total: int) -> None:
     """Send or update progress message in Telegram"""
     global _gui_app
+    
+    logger.info(f"send_telegram_progress called: {current}/{total} for {execution.id}, msg_id={execution.progress_message_id}")
+    
     if not _gui_app or not _gui_app.tg_bot_manager:
+        logger.warning("send_telegram_progress: no gui_app or tg_bot_manager")
+        return
+    
+    if not _gui_app.tg_bot_manager.is_running:
+        logger.warning("send_telegram_progress: bot not running")
         return
     
     if not execution.source_chat_id:
+        logger.warning("send_telegram_progress: no source_chat_id")
         return
     
     success = len(execution.executed_accounts)
@@ -783,22 +837,23 @@ async def send_telegram_progress(execution: LinkExecution, current: int, total: 
     
     # Calculate remaining time
     remaining_str = "розраховується..."
-    if execution.started_at:
+    if execution.started_at and current > 0:
         try:
             start_dt = datetime.fromisoformat(execution.started_at)
             elapsed = (datetime.now() - start_dt).total_seconds()
-            if current > 0:
-                time_per_account = elapsed / current
-                remaining_accounts = total - current
-                remaining_seconds = remaining_accounts * time_per_account
+            time_per_account = elapsed / current
+            remaining_accounts = total - current
+            remaining_seconds = remaining_accounts * time_per_account
+            if remaining_seconds >= 60:
                 remaining_str = f"~{int(remaining_seconds // 60)}хв {int(remaining_seconds % 60)}с"
             else:
-                remaining_str = "розраховується..."
-        except:
+                remaining_str = f"~{int(remaining_seconds)}с"
+        except Exception as e:
+            logger.warning(f"Error calculating remaining time: {e}")
             remaining_str = "N/A"
     
     # Progress bar
-    progress_pct = int((current / total) * 100)
+    progress_pct = int((current / total) * 100) if total > 0 else 0
     filled = int(progress_pct / 10)
     bar = "▓" * filled + "░" * (10 - filled)
     
@@ -816,31 +871,100 @@ async def send_telegram_progress(execution: LinkExecution, current: int, total: 
     try:
         # If we have a progress_message_id, edit the existing message
         if execution.progress_message_id:
-            await _gui_app.tg_bot_manager.edit_message(
+            logger.info(f"Editing message {execution.progress_message_id} in chat {execution.source_chat_id}")
+            result = await _gui_app.tg_bot_manager.edit_message(
                 execution.source_chat_id,
                 execution.progress_message_id,
                 message
             )
+            logger.info(f"Edit result: {result}")
         else:
+            logger.info(f"No progress_message_id, sending new message to chat {execution.source_chat_id}")
             # Send new message and save its ID for future edits
             msg_id = await _gui_app.tg_bot_manager.send_reply(
                 execution.source_chat_id,
                 message
             )
             if msg_id:
-                execution.progress_message_id = msg_id
-                state._save()
+                # Update in state (not just local copy)
+                async with state.lock:
+                    if execution.id in state.link_executions:
+                        state.link_executions[execution.id].progress_message_id = msg_id
+                        state._save()
+                logger.info(f"Saved new progress message ID {msg_id} for {execution.id}")
     except Exception as e:
         logger.warning(f"Failed to send/edit TG progress: {e}")
+
+
+async def send_telegram_resume(execution: LinkExecution) -> None:
+    """Send message that execution is resuming after restart"""
+    global _gui_app
+    if not _gui_app or not _gui_app.tg_bot_manager:
+        return
+    
+    if not execution.source_chat_id:
+        return
+    
+    completed = len(execution.executed_accounts)
+    failed = len(execution.failed_accounts)
+    total = execution.accounts_count
+    remaining = total - completed - failed
+    
+    link_short = execution.link.split("/")[-1][:15] if "/" in execution.link else execution.link[:20]
+    
+    message = (
+        f"🔄 *Відновлення виконання...*\n\n"
+        f"📎 `{link_short}...`\n"
+        f"👥 Виконано: {completed}/{total}\n"
+        f"✅ {completed} | ❌ {failed}\n"
+        f"⏳ Залишилось: {remaining} акаунтів"
+    )
+    
+    try:
+        if execution.progress_message_id:
+            # Edit existing message
+            await _gui_app.tg_bot_manager.edit_message(
+                execution.source_chat_id,
+                execution.progress_message_id,
+                message
+            )
+        else:
+            # Send new message
+            msg_id = await _gui_app.tg_bot_manager.send_reply(
+                execution.source_chat_id,
+                message
+            )
+            if msg_id:
+                async with state.lock:
+                    if execution.id in state.link_executions:
+                        state.link_executions[execution.id].progress_message_id = msg_id
+                        state._save()
+    except Exception as e:
+        logger.warning(f"Failed to send resume message: {e}")
 
 
 async def link_execution_dispatcher() -> None:
     """Background task to process link execution queue"""
     logger.info("Link execution dispatcher started")
+    
+    # On startup, check for interrupted executions (status=running but no active task)
+    # Reset them to pending so they get re-queued
+    async with state.lock:
+        for exec_id, execution in list(state.link_executions.items()):
+            if execution.status == "running":
+                # This was interrupted by restart - mark for resume
+                execution.status = "pending"
+                execution.logs.append(f"Resumed after restart (was at {len(execution.executed_accounts)}/{execution.accounts_count})")
+                if exec_id not in state.execution_queue:
+                    state.execution_queue.append(exec_id)
+                state._save()
+                logger.info(f"Queued interrupted execution for resume: {exec_id}")
+    
     while True:
         await asyncio.sleep(1)
         
         execution_id_to_run = None
+        is_resume = False
         
         async with state.lock:
             if not state.execution_queue:
@@ -858,6 +982,9 @@ async def link_execution_dispatcher() -> None:
                 state.execution_queue.popleft()
                 continue
             
+            # Check if this is a resume (has executed accounts already)
+            is_resume = len(execution.executed_accounts) > 0 or len(execution.failed_accounts) > 0
+            
             # Ready to start
             state.execution_queue.popleft()
             execution_id_to_run = execution_id
@@ -865,7 +992,15 @@ async def link_execution_dispatcher() -> None:
         # Run execution outside the lock
         if execution_id_to_run:
             try:
-                logger.info(f"Starting link execution task: {execution_id_to_run}")
+                logger.info(f"Starting link execution task: {execution_id_to_run}" + (" (resume)" if is_resume else ""))
+                
+                # Send resume notification if this is a resumed execution
+                if is_resume:
+                    async with state.lock:
+                        exec_to_resume = state.link_executions.get(execution_id_to_run)
+                    if exec_to_resume and exec_to_resume.source == "telegram":
+                        await send_telegram_resume(exec_to_resume)
+                
                 asyncio.create_task(execute_link_actions(execution_id_to_run))
             except Exception as e:
                 logger.error(f"Failed to create execution task: {e}")
@@ -1882,10 +2017,97 @@ class GuiApp:
         # Console widget (embedded tab)
         self.console_text = None
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=4)
+        
+        # Async event loop for non-blocking API calls
+        self._async_loop = asyncio.new_event_loop()
+        self._async_thread = threading.Thread(target=self._run_async_loop, daemon=True)
+        self._async_thread.start()
+        self._aiohttp_session: Optional[aiohttp.ClientSession] = None
 
         self._build_ui()
         self._connect_log_ws()
         self._schedule_status()
+    
+    def _run_async_loop(self):
+        """Run async event loop in background thread"""
+        asyncio.set_event_loop(self._async_loop)
+        self._async_loop.run_forever()
+    
+    def _get_aiohttp_session(self) -> aiohttp.ClientSession:
+        """Get or create aiohttp session (must be called from async context)"""
+        if self._aiohttp_session is None or self._aiohttp_session.closed:
+            timeout = aiohttp.ClientTimeout(total=30)
+            self._aiohttp_session = aiohttp.ClientSession(timeout=timeout)
+        return self._aiohttp_session
+    
+    async def _async_get(self, url: str, timeout: int = 15) -> Optional[dict]:
+        """Async GET request"""
+        try:
+            session = self._get_aiohttp_session()
+            async with session.get(url, timeout=aiohttp.ClientTimeout(total=timeout)) as resp:
+                if resp.status == 200:
+                    return await resp.json()
+        except asyncio.TimeoutError:
+            self._log(f"Async GET timeout: {url}")
+        except Exception as e:
+            self._log(f"Async GET error {url}: {e}")
+        return None
+    
+    async def _async_post(self, url: str, data: dict = None, timeout: int = 15) -> Optional[dict]:
+        """Async POST request"""
+        try:
+            session = self._get_aiohttp_session()
+            async with session.post(url, json=data, timeout=aiohttp.ClientTimeout(total=timeout)) as resp:
+                if resp.status == 200:
+                    return await resp.json()
+                else:
+                    text = await resp.text()
+                    self._log(f"Async POST failed {resp.status}: {text[:100]}")
+        except asyncio.TimeoutError:
+            self._log(f"Async POST timeout: {url}")
+        except Exception as e:
+            self._log(f"Async POST error {url}: {e}")
+        return None
+    
+    async def _async_patch(self, url: str, data: dict = None, timeout: int = 15) -> Optional[dict]:
+        """Async PATCH request"""
+        try:
+            session = self._get_aiohttp_session()
+            async with session.patch(url, json=data, timeout=aiohttp.ClientTimeout(total=timeout)) as resp:
+                if resp.status == 200:
+                    return await resp.json()
+        except asyncio.TimeoutError:
+            self._log(f"Async PATCH timeout: {url}")
+        except Exception as e:
+            self._log(f"Async PATCH error {url}: {e}")
+        return None
+    
+    async def _async_delete(self, url: str, timeout: int = 15) -> bool:
+        """Async DELETE request"""
+        try:
+            session = self._get_aiohttp_session()
+            async with session.delete(url, timeout=aiohttp.ClientTimeout(total=timeout)) as resp:
+                return resp.status == 200
+        except asyncio.TimeoutError:
+            self._log(f"Async DELETE timeout: {url}")
+        except Exception as e:
+            self._log(f"Async DELETE error {url}: {e}")
+        return False
+    
+    def _run_async(self, coro, callback=None):
+        """Run async coroutine in background thread and optionally call callback with result on main thread"""
+        def done_callback(future):
+            try:
+                result = future.result()
+                if callback:
+                    self.root.after(0, lambda: callback(result))
+            except Exception as e:
+                self._log(f"Async task error: {e}")
+        
+        future = asyncio.run_coroutine_threadsafe(coro, self._async_loop)
+        if callback:
+            future.add_done_callback(done_callback)
+        return future
 
     def _build_ui(self) -> None:
         notebook = ttk.Notebook(self.root)
@@ -2152,7 +2374,7 @@ class GuiApp:
 
     def _safe_request_sync(self, method: str, path: str, json: Optional[dict] = None) -> Optional[requests.Response]:
         try:
-            resp = requests.request(method, self.server_url.get().rstrip("/") + path, json=json, timeout=5)
+            resp = requests.request(method, self.server_url.get().rstrip("/") + path, json=json, timeout=15)
             return resp
         except Exception as exc:  # noqa: BLE001
             self._set_status(f"status: error {exc}")
@@ -2285,7 +2507,7 @@ class GuiApp:
         """Open dialog to edit account details"""
         # Fetch account data via API
         try:
-            resp = requests.get(f"{self.server_url.get().rstrip('/')}/api/accounts/{account_hash}", timeout=5)
+            resp = requests.get(f"{self.server_url.get().rstrip('/')}/api/accounts/{account_hash}", timeout=15)
             if not resp.ok:
                 messagebox.showerror("Error", f"Account not found: {account_hash[:8]}")
                 return
@@ -3579,28 +3801,26 @@ class GuiApp:
         
         self._log(f"📥 Loaded {len(converted)} chats from history")
         
-        # Load monitor settings and update display
-        def load_and_display():
-            try:
-                resp = requests.get(f"{self.server_url.get()}/api/chat-monitor", timeout=3)
-                monitor_settings = {}
-                if resp.ok:
-                    for s in resp.json():
-                        monitor_settings[s.get("chat_id")] = s.get("enabled", False)
-            except:
-                monitor_settings = {}
+        # Load monitor settings and update display asynchronously
+        async def load_monitor_settings():
+            return await self._async_get(
+                f"{self.server_url.get()}/api/chat-monitor",
+                timeout=10
+            )
+        
+        def on_settings_loaded(settings_list):
+            monitor_settings = {}
+            if settings_list and isinstance(settings_list, list):
+                for s in settings_list:
+                    monitor_settings[s.get("chat_id")] = s.get("enabled", False)
             
-            def update_ui():
-                self.tg_chats_list.delete(0, "end")
-                for chat in converted:
-                    type_icon = "📢" if chat.type == "channel" else "👥" if chat.type in ["group", "supergroup"] else "👤"
-                    # Add monitor status indicator
-                    monitor_enabled = monitor_settings.get(chat.chat_id, False)
-                    status_icon = "🟢" if monitor_enabled else ""
-                    name = chat.title[:22] if monitor_enabled else chat.title[:25]
-                    self.tg_chats_list.insert("end", f"{type_icon} {status_icon}{name}")
-            
-            self.root.after(0, update_ui)
+            self.tg_chats_list.delete(0, "end")
+            for chat in converted:
+                type_icon = "📢" if chat.type == "channel" else "👥" if chat.type in ["group", "supergroup"] else "👤"
+                monitor_enabled = monitor_settings.get(chat.chat_id, False)
+                status_icon = "🟢" if monitor_enabled else ""
+                name = chat.title[:22] if monitor_enabled else chat.title[:25]
+                self.tg_chats_list.insert("end", f"{type_icon} {status_icon}{name}")
         
         # Show chats immediately
         self.tg_chats_list.delete(0, "end")
@@ -3609,8 +3829,8 @@ class GuiApp:
             name = chat.title[:25] if chat.title else f"Chat {chat.chat_id}"
             self.tg_chats_list.insert("end", f"{icon} {name}")
         
-        # Then update with monitor status
-        self._run_bg(load_and_display)
+        # Then update with monitor status asynchronously
+        self._run_async(load_monitor_settings(), on_settings_loaded)
     
     def _tg_populate_chats(self) -> None:
         """Populate chats list from bot manager or cache"""
@@ -3625,28 +3845,26 @@ class GuiApp:
         else:
             chats = self.tg_cached_chats
         
-        # Load monitor settings to show status
-        def load_and_display():
-            try:
-                resp = requests.get(f"{self.server_url.get()}/api/chat-monitor", timeout=3)
-                monitor_settings = {}
-                if resp.ok:
-                    for s in resp.json():
-                        monitor_settings[s.get("chat_id")] = s.get("enabled", False)
-            except:
-                monitor_settings = {}
+        # Load monitor settings to show status asynchronously
+        async def load_monitor_settings():
+            return await self._async_get(
+                f"{self.server_url.get()}/api/chat-monitor",
+                timeout=10
+            )
+        
+        def on_settings_loaded(settings_list):
+            monitor_settings = {}
+            if settings_list and isinstance(settings_list, list):
+                for s in settings_list:
+                    monitor_settings[s.get("chat_id")] = s.get("enabled", False)
             
-            def update_ui():
-                self.tg_chats_list.delete(0, "end")
-                for chat in chats:
-                    type_icon = "📢" if chat.type == "channel" else "👥" if chat.type in ["group", "supergroup"] else "👤"
-                    # Add monitor status indicator
-                    monitor_enabled = monitor_settings.get(chat.chat_id, False)
-                    status_icon = "🟢" if monitor_enabled else ""
-                    name = chat.title[:22] if monitor_enabled else chat.title[:25]
-                    self.tg_chats_list.insert("end", f"{type_icon} {status_icon}{name}")
-            
-            self.root.after(0, update_ui)
+            self.tg_chats_list.delete(0, "end")
+            for chat in chats:
+                type_icon = "📢" if chat.type == "channel" else "👥" if chat.type in ["group", "supergroup"] else "👤"
+                monitor_enabled = monitor_settings.get(chat.chat_id, False)
+                status_icon = "🟢" if monitor_enabled else ""
+                name = chat.title[:22] if monitor_enabled else chat.title[:25]
+                self.tg_chats_list.insert("end", f"{type_icon} {status_icon}{name}")
         
         # Show chats immediately, then update with monitor status
         for chat in chats:
@@ -3654,7 +3872,7 @@ class GuiApp:
             name = chat.title[:25]
             self.tg_chats_list.insert("end", f"{icon} {name}")
         
-        self._run_bg(load_and_display)
+        self._run_async(load_monitor_settings(), on_settings_loaded)
     
     def _tg_filter_chats(self) -> None:
         """Filter chats by search query"""
@@ -3773,22 +3991,14 @@ class GuiApp:
         chat_id = message.chat_id
         message_id = getattr(message, 'message_id', None)
         
-        # Check if we have monitor settings for this chat
-        def job():
+        # Run async check without blocking
+        async def async_job():
             try:
-                # Use longer timeout and retry logic for busy server
-                settings = None
-                for attempt in range(3):
-                    try:
-                        resp = requests.get(f"{self.server_url.get()}/api/chat-monitor/{chat_id}", timeout=15)
-                        if resp.ok and resp.json():
-                            settings = resp.json()
-                            break
-                    except Exception as e:
-                        self._log(f"ERR GET /api/chat-monitor (attempt {attempt + 1}/3): {e}")
-                        if attempt < 2:
-                            import time
-                            time.sleep(2)
+                # Get monitor settings async
+                settings = await self._async_get(
+                    f"{self.server_url.get()}/api/chat-monitor/{chat_id}",
+                    timeout=15
+                )
                 
                 if not settings:
                     return  # No settings for this chat
@@ -3799,13 +4009,8 @@ class GuiApp:
                 
                 # Check daily limit
                 today = date.today().isoformat()
-                if settings.get("last_reset_date") != today:
-                    # Reset daily counter (will be done on server side)
-                    pass
-                
                 if settings.get("links_processed_today", 0) >= settings.get("max_links_per_day", 50):
                     self._log(f"⚠️ Daily limit reached for chat {message.chat_title}")
-                    # Send reply about limit
                     if self.tg_bot_manager:
                         self._send_tg_reply(chat_id, message_id,
                             f"⚠️ Денний ліміт вичерпано ({settings.get('max_links_per_day', 50)} посилань)")
@@ -3816,33 +4021,35 @@ class GuiApp:
                 if filter_keywords:
                     text_lower = (message.text or "").lower()
                     if not any(kw.lower() in text_lower for kw in filter_keywords):
-                        return  # Keyword not found
+                        return
                 
                 # Check exclude filters
                 filter_exclude = settings.get("filter_exclude", [])
                 if filter_exclude:
                     text_lower = (message.text or "").lower()
                     if any(kw.lower() in text_lower for kw in filter_exclude):
-                        return  # Excluded keyword found
+                        return
                 
                 # Check thread filter
                 filter_thread_ids = settings.get("filter_thread_ids", [])
                 thread_id = getattr(message, 'thread_id', 0) or 0
                 if filter_thread_ids and thread_id not in filter_thread_ids:
-                    return  # Thread not in filter
+                    return
                 
                 # Check user filter
                 filter_from_users = settings.get("filter_from_users", [])
                 if filter_from_users:
                     sender = (message.sender_name or "").lower().replace("@", "")
                     if not any(u.lower().replace("@", "") == sender for u in filter_from_users):
-                        return  # User not in filter
+                        return
                 
-                # Get queue info for reply
-                queue_info = self._get_queue_info()
+                # Get queue info async
+                queue_info = await self._async_get_queue_info()
                 
-                # All checks passed - create execution for each link
+                # Create executions for each link in parallel
                 created_executions = []
+                tasks = []
+                
                 for link in message.x_links:
                     self._log(f"🤖 Auto-executing from chat {message.chat_title}: {link}")
                     
@@ -3859,34 +4066,75 @@ class GuiApp:
                         "source_message": message.text[:200] if message.text else ""
                     }
                     
-                    resp = requests.post(f"{self.server_url.get()}/api/link-executions", json=payload, timeout=5)
-                    if resp.ok:
-                        result = resp.json()
-                        exec_id = result.get('id', '')
-                        created_executions.append({"id": exec_id, "link": link, "accounts_count": payload["accounts_count"]})
-                        self._log(f"✓ Auto-execution created: {exec_id}")
-                        
-                        # Update counter on server
-                        requests.post(
-                            f"{self.server_url.get()}/api/chat-monitor/{chat_id}/increment-counter",
-                            timeout=5
-                        )
-                    else:
-                        self._log(f"✗ Failed to create auto-execution: {resp.text}")
+                    tasks.append(self._async_create_execution(payload, link, chat_id))
                 
-                # Send initial progress message and save message_id for later edits
+                # Run all execution creations in parallel
+                results = await asyncio.gather(*tasks, return_exceptions=True)
+                
+                for result in results:
+                    if isinstance(result, dict) and result.get("id"):
+                        created_executions.append(result)
+                
+                # Send initial progress message
                 if created_executions and self.tg_bot_manager:
                     self._send_initial_progress(chat_id, message_id, settings, queue_info, created_executions)
                         
             except Exception as e:
                 self._log(f"✗ Auto-execute error: {e}")
         
-        self._run_bg(job)
+        self._run_async(async_job())
+    
+    async def _async_create_execution(self, payload: dict, link: str, chat_id: int) -> Optional[dict]:
+        """Create execution async and update counter"""
+        result = await self._async_post(
+            f"{self.server_url.get()}/api/link-executions",
+            payload,
+            timeout=15
+        )
+        
+        if result and result.get("id"):
+            self._log(f"✓ Auto-execution created: {result.get('id')}")
+            # Increment counter async (fire and forget)
+            asyncio.create_task(self._async_post(
+                f"{self.server_url.get()}/api/chat-monitor/{chat_id}/increment-counter",
+                timeout=10
+            ))
+            return {
+                "id": result.get("id"),
+                "link": link,
+                "accounts_count": payload.get("accounts_count", 5)
+            }
+        else:
+            self._log(f"✗ Failed to create auto-execution for {link}")
+        return None
+    
+    async def _async_get_queue_info(self) -> dict:
+        """Get queue info asynchronously"""
+        result = await self._async_get(
+            f"{self.server_url.get()}/api/link-executions",
+            timeout=15
+        )
+        
+        if result and isinstance(result, list):
+            pending = [e for e in result if e.get("status") == "pending"]
+            running = [e for e in result if e.get("status") == "running"]
+            
+            total_pending_accounts = sum(e.get("accounts_count", 5) for e in pending)
+            avg_delay = 15
+            estimated_minutes = (total_pending_accounts * avg_delay) / 60
+            
+            return {
+                "pending_count": len(pending),
+                "running_count": len(running),
+                "total_pending_accounts": total_pending_accounts,
+                "estimated_minutes": round(estimated_minutes, 1)
+            }
+        return {"pending_count": 0, "running_count": 0, "estimated_minutes": 0}
     
     def _get_queue_info(self) -> dict:
         """Get current execution queue information"""
         try:
-            resp = requests.get(f"{self.server_url.get()}/api/link-executions", timeout=5)
+            resp = requests.get(f"{self.server_url.get()}/api/link-executions", timeout=15)
             if resp.ok:
                 executions = resp.json()
                 pending = [e for e in executions if e.get("status") == "pending"]
@@ -3903,8 +4151,8 @@ class GuiApp:
                     "total_pending_accounts": total_pending_accounts,
                     "estimated_minutes": round(estimated_minutes, 1)
                 }
-        except:
-            pass
+        except Exception as e:
+            self._log(f"ERR GET /api/link-executions: {e}")
         return {"pending_count": 0, "running_count": 0, "estimated_minutes": 0}
     
     def _send_tg_reply(self, chat_id: int, message_id: int, text: str) -> None:
@@ -3987,7 +4235,7 @@ class GuiApp:
                             requests.patch(
                                 f"{self.server_url.get()}/api/link-executions/{exec_id}/progress-message",
                                 json={"progress_message_id": sent_msg_id},
-                                timeout=5
+                                timeout=10
                             )
                             self._log(f"Saved progress message ID {sent_msg_id} for execution {exec_id[:8]}")
                         except Exception as e:
@@ -4022,15 +4270,12 @@ class GuiApp:
                     "source": "telegram"
                 }
                 
-                resp = requests.post(f"{self.server_url.get()}/api/link-executions", json=payload, timeout=5)
+                resp = requests.post(f"{self.server_url.get()}/api/link-executions", json=payload, timeout=15)
                 if resp.ok:
                     result = resp.json()
                     self._log(f"✓ Execution created: {result.get('id')} - {action} on {link}")
                 else:
                     self._log(f"✗ Failed to create execution: {resp.text}")
-                    
-            except Exception as e:
-                self._log(f"✗ Error: {e}")
                     
             except Exception as e:
                 self._log(f"✗ Error: {e}")
@@ -4054,17 +4299,18 @@ class GuiApp:
         chat_id = chat.chat_id
         chat_title = chat.title
         
-        # Load current settings from server
-        def load_and_show():
-            try:
-                resp = requests.get(f"{self.server_url.get()}/api/chat-monitor/{chat_id}", timeout=5)
-                settings = resp.json() if resp.ok and resp.json() else None
-                self.root.after(0, lambda: self._show_chat_monitor_dialog(chat_id, chat_title, chat.type, settings))
-            except Exception as e:
-                self._log(f"Error loading chat settings: {e}")
-                self.root.after(0, lambda: self._show_chat_monitor_dialog(chat_id, chat_title, chat.type, None))
+        # Load current settings from server asynchronously
+        async def load_settings():
+            settings = await self._async_get(
+                f"{self.server_url.get()}/api/chat-monitor/{chat_id}",
+                timeout=15
+            )
+            return settings
         
-        self._run_bg(load_and_show)
+        def on_settings_loaded(settings):
+            self._show_chat_monitor_dialog(chat_id, chat_title, chat.type, settings)
+        
+        self._run_async(load_settings(), on_settings_loaded)
     
     def _show_chat_monitor_dialog(self, chat_id: int, chat_title: str, chat_type: str, settings: dict = None) -> None:
         """Show dialog to configure chat monitoring settings"""
@@ -4251,29 +4497,37 @@ class GuiApp:
                 "max_links_per_day": max_day_var.get(),
             }
             
-            def save_job():
-                try:
-                    resp = requests.post(f"{self.server_url.get()}/api/chat-monitor/{chat_id}", json=payload, timeout=5)
-                    if resp.ok:
-                        self._log(f"✓ Saved monitor settings for {chat_title}")
-                        self.root.after(0, dialog.destroy)
-                    else:
-                        self._log(f"✗ Failed to save: {resp.text}")
-                except Exception as e:
-                    self._log(f"✗ Error: {e}")
+            # Async save
+            async def async_save():
+                result = await self._async_post(
+                    f"{self.server_url.get()}/api/chat-monitor/{chat_id}",
+                    payload,
+                    timeout=15
+                )
+                return result is not None
             
-            self._run_bg(save_job)
+            def on_save_complete(success):
+                if success:
+                    self._log(f"✓ Saved monitor settings for {chat_title}")
+                    dialog.destroy()
+                else:
+                    self._log(f"✗ Failed to save settings")
+            
+            self._run_async(async_save(), on_save_complete)
         
         def delete_settings():
-            def delete_job():
-                try:
-                    resp = requests.delete(f"{self.server_url.get()}/api/chat-monitor/{chat_id}", timeout=5)
-                    if resp.ok:
-                        self._log(f"✓ Deleted monitor settings for {chat_title}")
-                        self.root.after(0, dialog.destroy)
-                except Exception as e:
-                    self._log(f"✗ Error: {e}")
-            self._run_bg(delete_job)
+            async def async_delete():
+                return await self._async_delete(
+                    f"{self.server_url.get()}/api/chat-monitor/{chat_id}",
+                    timeout=15
+                )
+            
+            def on_delete_complete(success):
+                if success:
+                    self._log(f"✓ Deleted monitor settings for {chat_title}")
+                    dialog.destroy()
+            
+            self._run_async(async_delete(), on_delete_complete)
         
         ttk.Button(btn_frame, text="💾 Save", command=save_settings).pack(side="left", padx=10)
         if settings:
@@ -4334,18 +4588,18 @@ class GuiApp:
             "preset_id": preset.get("id")
         }
         
-        def job():
-            try:
-                resp = requests.post(f"{self.server_url.get()}/api/link-executions", json=payload, timeout=5)
-                if resp.ok:
-                    result = resp.json()
-                    self._log(f"✓ Preset '{preset.get('name')}' applied to {link} (ID: {result.get('id')})")
-                else:
-                    self._log(f"✗ Failed: {resp.text}")
-            except Exception as e:
-                self._log(f"✗ Error: {e}")
+        async def async_create():
+            result = await self._async_post(
+                f"{self.server_url.get()}/api/link-executions",
+                payload,
+                timeout=15
+            )
+            if result and result.get("id"):
+                self._log(f"✓ Preset '{preset.get('name')}' applied to {link} (ID: {result.get('id')})")
+            else:
+                self._log(f"✗ Failed to apply preset")
         
-        self._run_bg(job)
+        self._run_async(async_create())
     
     # Preset management methods
     def _load_presets(self) -> None:

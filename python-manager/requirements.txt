@@ -2,7 +2,9 @@ fastapi==0.110.0
 uvicorn[standard]==0.29.0
 pydantic==2.6.4
 requests==2.32.3
+aiohttp>=3.9.0
 python-dotenv==1.0.1
 websockets==14.1
 selenium==4.16.0
 python-telegram-bot==21.0
+
