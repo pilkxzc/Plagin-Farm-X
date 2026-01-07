@@ -457,22 +457,23 @@ class AdsPowerClient:
                         return True
 
                 def disable_proxy_and_restart():
-                    """Disable proxy via AdsPower API and restart browser"""
+                    """Disable proxy via AdsPower API and restart browser - returns new start data or None"""
                     try:
                         # Update profile to disable proxy
                         self.update_profile(user_id, user_proxy_config={"proxy_soft": "no_proxy"})
                         logger.info(f"[Selenium] Disabled proxy for profile {user_id}")
-                        # Restart browser
+                        # Stop browser
                         self.stop_profile(user_id)
-                        time.sleep(2)
+                        time.sleep(3)  # Wait longer for browser to fully close
+                        # Start browser with new settings
                         new_start = self.start_profile(user_id, open_tabs=1, visible=True)
                         if new_start:
-                            # Need to reconnect Selenium
-                            logger.info(f"[Selenium] Profile restarted, returning __PROXY_DISABLED__ for retry")
-                        return True
+                            logger.info(f"[Selenium] Profile restarted with new port")
+                            return new_start
+                        return None
                     except Exception as e:
-                        logger.debug(f"[Selenium] Failed to disable proxy: {e}")
-                        return False
+                        logger.debug(f"[Selenium] Failed to disable proxy and restart: {e}")
+                        return None
 
                 def disable_proxy_for_profile():
                     """Try to disable proxy via AdsPower API"""
@@ -523,9 +524,14 @@ class AdsPowerClient:
                 if not check_internet_connection():
                     logger.warning("[Selenium] No internet - disabling proxy and restarting browser...")
                     disable_proxy_for_profile()
+                    # Close Selenium driver before stopping profile
+                    try:
+                        driver.quit()
+                    except Exception:
+                        pass
                     # Need to restart browser after proxy change
                     self.stop_profile(user_id)
-                    time.sleep(2)
+                    time.sleep(3)  # Wait longer for browser to fully close
                     return "__PROXY_DISABLED__"  # Signal to retry
 
                 # Check for suspended/locked account (x.com/account/access)
@@ -533,6 +539,11 @@ class AdsPowerClient:
                 if "/account/access" in current_url or "/i/flow/consent" in current_url:
                     logger.warning(f"[Selenium] Account suspended/locked! URL: {current_url}")
                     return "__SUSPENDED__"
+                
+                # Check if not logged in (redirected to login page)
+                if "/i/flow/login" in current_url or "/login" in current_url:
+                    logger.warning(f"[Selenium] Account not logged in! URL: {current_url}")
+                    return "__NOT_LOGGED_IN__"
 
                 # Step 2: Get profile URL from sidebar and navigate directly (don't click - may open ads)
                 profile_url = None
@@ -574,14 +585,21 @@ class AdsPowerClient:
                     return False
 
                 # Step 3: Try to extract handle from current page (only if on profile)
+                handle = None
                 if is_profile_url(current_url):
                     handle = find_handle_on_profile_page()
                     if handle:
                         return handle
                 else:
                     logger.info(f"[Selenium] Not a profile URL, skipping handle extraction: {current_url}")
-                if handle:
-                    return handle
+                    # Try to extract from URL directly for profile URLs
+                    import re
+                    url_match = re.search(r'x\.com/([A-Za-z0-9_]{1,15})(?:\?|$)', current_url)
+                    if url_match:
+                        username = url_match.group(1)
+                        excluded = ['home', 'explore', 'notifications', 'messages', 'settings', 'i', 'search', 'compose', 'login', 'flow']
+                        if username.lower() not in excluded:
+                            return f"@{username}"
 
                 # Step 4: Fallback - go to settings/profile page
                 logger.info("[Selenium] Trying settings/profile page...")
@@ -618,8 +636,13 @@ class AdsPowerClient:
                     if any(err in page_text.lower() for err in ["err_", "немає зв'язку", "нет связи", "connection", "недоступн"]):
                         logger.warning(f"[Selenium] Connection error detected on final page - disabling proxy...")
                         disable_proxy_for_profile()
+                        # Close Selenium driver before stopping profile
+                        try:
+                            driver.quit()
+                        except Exception:
+                            pass
                         self.stop_profile(user_id)
-                        time.sleep(2)
+                        time.sleep(3)  # Wait longer for browser to fully close
                         return "__PROXY_DISABLED__"
                     logger.warning(f"[Selenium] Could not find @handle. Page text: {page_text[:500]}")
                 except Exception:

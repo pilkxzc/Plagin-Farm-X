@@ -32,9 +32,23 @@ except Exception:
 
 app = FastAPI()
 
-# logger
+# Configure logging to avoid duplicate messages
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    handlers=[logging.StreamHandler()]
+)
+# Disable propagation for specific loggers to prevent duplicates
+for log_name in ["manager", "adspower", "telegram_bot"]:
+    log = logging.getLogger(log_name)
+    log.propagate = False
+    if not log.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s'))
+        log.addHandler(handler)
+        log.setLevel(logging.INFO)
+
 logger = logging.getLogger("manager")
-logging.basicConfig(level=logging.INFO)
 
 # AdsPower client
 adspower_url = os.getenv("ADSPOWER_API_URL", "http://local.adspower.net:50325")
@@ -1452,37 +1466,43 @@ async def _sync_profiles_background():
             await asyncio.sleep(5)
 
             # Extract nickname using Selenium (navigates to x.com/settings/profile)
-            msg = "  🔍 Extracting Twitter nickname via Selenium..."
-            logger.info(msg)
-            await broadcast_log(msg)
-            nickname = ads_client.extract_twitter_nickname_selenium(user_id, start_result)
-            
-            # Get profile serial_number early for disabled registration
+            # Use retry loop with max attempts to prevent infinite loops
             profile_number = prof.get("serial_number")
+            nickname = None
+            max_extraction_attempts = 2
             
-            # Check if proxy was disabled and needs restart
-            if nickname == "__PROXY_DISABLED__":
-                msg = f"  🔄 Proxy disabled - restarting browser..."
+            for attempt in range(1, max_extraction_attempts + 1):
+                msg = f"  🔍 Extracting Twitter nickname via Selenium (attempt {attempt}/{max_extraction_attempts})..."
                 logger.info(msg)
                 await broadcast_log(msg)
-                await asyncio.sleep(3)
-                # Restart browser
-                start_result = ads_client.start_profile(user_id, open_tabs=1, visible=True)
-                if start_result:
-                    msg = "  ⏳ Waiting for browser restart (5s)..."
+                nickname = ads_client.extract_twitter_nickname_selenium(user_id, start_result)
+                
+                # Check if proxy was disabled and needs restart
+                if nickname == "__PROXY_DISABLED__" and attempt < max_extraction_attempts:
+                    msg = f"  🔄 Proxy disabled - restarting browser (attempt {attempt})..."
                     logger.info(msg)
                     await broadcast_log(msg)
-                    await asyncio.sleep(5)
-                    # Try extraction again
-                    msg = "  🔍 Retrying nickname extraction..."
-                    logger.info(msg)
-                    await broadcast_log(msg)
-                    nickname = ads_client.extract_twitter_nickname_selenium(user_id, start_result)
+                    await asyncio.sleep(5)  # Wait for browser to fully close
+                    # Restart browser
+                    start_result = ads_client.start_profile(user_id, open_tabs=1, visible=True)
+                    if start_result:
+                        msg = "  ⏳ Waiting for browser restart (7s)..."
+                        logger.info(msg)
+                        await broadcast_log(msg)
+                        await asyncio.sleep(7)
+                        continue  # Try again
+                    else:
+                        msg = "  ✗ Failed to restart browser"
+                        logger.warning(msg)
+                        await broadcast_log(msg)
+                        nickname = None
+                        break
+                elif nickname and nickname not in ("__PROXY_DISABLED__", "__SUSPENDED__", "__NOT_LOGGED_IN__"):
+                    # Successfully extracted nickname
+                    break
                 else:
-                    msg = "  ✗ Failed to restart browser"
-                    logger.warning(msg)
-                    await broadcast_log(msg)
-                    nickname = None
+                    # Got a definitive result (suspended, not logged in, or None) - don't retry
+                    break
             
             # Check if account is suspended/locked
             if nickname == "__SUSPENDED__":
@@ -1504,6 +1524,29 @@ async def _sync_profiles_background():
                 await broadcast_log(msg)
                 ads_client.stop_profile(user_id)
                 skipped.append({"user_id": user_id, "name": name, "reason": "suspended"})
+                await asyncio.sleep(1)
+                continue
+            
+            # Check if account is not logged in
+            if nickname == "__NOT_LOGGED_IN__":
+                msg = f"  🔑 Account NOT LOGGED IN - marking as disabled"
+                logger.warning(msg)
+                await broadcast_log(msg)
+                account_hash = hashlib.sha256(name.lower().encode()).hexdigest()
+                async with state.lock:
+                    state.accounts[account_hash] = Account(
+                        account_hash=account_hash,
+                        nickname=name,
+                        status="disabled",
+                        adspower_profile_id=user_id,
+                        profile_number=profile_number
+                    )
+                    state._save()
+                msg = f"  ⛔ Registered as DISABLED (not logged in): {name} | №{profile_number}"
+                logger.info(msg)
+                await broadcast_log(msg)
+                ads_client.stop_profile(user_id)
+                skipped.append({"user_id": user_id, "name": name, "reason": "not_logged_in"})
                 await asyncio.sleep(1)
                 continue
             
@@ -2893,28 +2936,39 @@ class GuiApp:
                         time.sleep(1)
 
                     # Extract Twitter nickname via Selenium (navigates to x.com/settings/profile)
-                    self._log("  🔍 Extracting Twitter nickname via Selenium...")
-                    self.root.update()
-                    nickname = ads_client.extract_twitter_nickname_selenium(user_id, start_result)
+                    # Use retry loop with max attempts to prevent infinite loops
+                    profile_number = prof.get("serial_number")
+                    nickname = None
+                    max_extraction_attempts = 2
                     
-                    # Check if proxy was disabled and needs restart
-                    if nickname == "__PROXY_DISABLED__":
-                        self._log(f"  🔄 Proxy disabled - restarting browser...")
-                        import time
-                        time.sleep(3)
-                        # Restart browser
-                        start_result = ads_client.start_profile(user_id, open_tabs=1, visible=True)
-                        if start_result:
-                            self._log("  ⏳ Waiting for browser restart (5s)...")
-                            for i in range(5):
-                                self.root.update()
-                                time.sleep(1)
-                            # Try extraction again
-                            self._log("  🔍 Retrying nickname extraction...")
-                            nickname = ads_client.extract_twitter_nickname_selenium(user_id, start_result)
+                    for attempt in range(1, max_extraction_attempts + 1):
+                        self._log(f"  🔍 Extracting Twitter nickname via Selenium (attempt {attempt}/{max_extraction_attempts})...")
+                        self.root.update()
+                        nickname = ads_client.extract_twitter_nickname_selenium(user_id, start_result)
+                        
+                        # Check if proxy was disabled and needs restart
+                        if nickname == "__PROXY_DISABLED__" and attempt < max_extraction_attempts:
+                            self._log(f"  🔄 Proxy disabled - restarting browser (attempt {attempt})...")
+                            import time
+                            time.sleep(5)  # Wait for browser to fully close
+                            # Restart browser
+                            start_result = ads_client.start_profile(user_id, open_tabs=1, visible=True)
+                            if start_result:
+                                self._log("  ⏳ Waiting for browser restart (7s)...")
+                                for i in range(7):
+                                    self.root.update()
+                                    time.sleep(1)
+                                continue  # Try again
+                            else:
+                                self._log("  ✗ Failed to restart browser")
+                                nickname = None
+                                break
+                        elif nickname and nickname not in ("__PROXY_DISABLED__", "__SUSPENDED__", "__NOT_LOGGED_IN__"):
+                            # Successfully extracted nickname
+                            break
                         else:
-                            self._log("  ✗ Failed to restart browser")
-                            nickname = None
+                            # Got a definitive result (suspended, not logged in, or None) - don't retry
+                            break
                     
                     # Check if account is suspended/locked
                     if nickname == "__SUSPENDED__":
@@ -2930,6 +2984,27 @@ class GuiApp:
                         resp_create = self._safe_request_sync("POST", "/api/accounts", json=payload)
                         if resp_create and resp_create.ok:
                             self._log(f"  ⛔ Registered as DISABLED: {display_name} | №{profile_number} | hash={account_hash[:8]}")
+                        else:
+                            self._log(f"  ❌ FAILED to register disabled account: {display_name} | resp={resp_create}")
+                        ads_client.stop_profile(user_id)
+                        import time
+                        time.sleep(1)
+                        continue
+                    
+                    # Check if account is not logged in
+                    if nickname == "__NOT_LOGGED_IN__":
+                        self._log(f"  🔑 Account NOT LOGGED IN - marking as disabled")
+                        # Use user_id for hash (name might be empty)
+                        account_hash = hashlib.sha256(user_id.lower().encode()).hexdigest()
+                        profile_number = prof.get("serial_number")
+                        # Register as disabled account (not logged in)
+                        display_name = name if name else user_id
+                        payload = {"account_hash": account_hash, "nickname": display_name, 
+                                  "adspower_profile_id": user_id, "profile_number": profile_number,
+                                  "status": "disabled"}
+                        resp_create = self._safe_request_sync("POST", "/api/accounts", json=payload)
+                        if resp_create and resp_create.ok:
+                            self._log(f"  ⛔ Registered as DISABLED (not logged in): {display_name} | №{profile_number} | hash={account_hash[:8]}")
                         else:
                             self._log(f"  ❌ FAILED to register disabled account: {display_name} | resp={resp_create}")
                         ads_client.stop_profile(user_id)

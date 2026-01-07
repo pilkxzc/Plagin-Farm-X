@@ -175,6 +175,8 @@ class AgentConnection {
   private reconnectTimer: number | null = null;
   private heartbeatTimer: number | null = null;
   private activeExecutions: Map<string, ExecutionContext> = new Map();
+  private autoSetupAttempts: number = 0;
+  private static readonly MAX_AUTO_SETUP_ATTEMPTS = 3;
 
   private async setStatus(status: string, detail?: string): Promise<void> {
     await chrome.storage.local.set({ lastStatus: { status, detail, ts: Date.now() } });
@@ -185,8 +187,17 @@ class AgentConnection {
 
     // Auto-setup if no account hash configured
     if (!config.accountHash) {
-      console.log('No account hash - attempting auto-setup...');
-      await this.setStatus('auto_setup', 'Detecting Twitter account...');
+      // Check if we've exceeded max attempts
+      if (this.autoSetupAttempts >= AgentConnection.MAX_AUTO_SETUP_ATTEMPTS) {
+        console.error(`Auto-setup failed after ${this.autoSetupAttempts} attempts. Please configure manually in extension options.`);
+        await this.setStatus('setup_failed', `Auto-setup failed after ${this.autoSetupAttempts} attempts. Please open extension options and configure manually.`);
+        // Don't schedule reconnect - user must configure manually
+        return;
+      }
+      
+      this.autoSetupAttempts++;
+      console.log(`No account hash - attempting auto-setup (attempt ${this.autoSetupAttempts}/${AgentConnection.MAX_AUTO_SETUP_ATTEMPTS})...`);
+      await this.setStatus('auto_setup', `Detecting Twitter account... (attempt ${this.autoSetupAttempts}/${AgentConnection.MAX_AUTO_SETUP_ATTEMPTS})`);
       
       const result = await autoSetupAccount();
       
@@ -200,10 +211,18 @@ class AgentConnection {
         await saveConfig(config);
         console.log('Auto-setup saved:', result.nickname);
         await this.setStatus('auto_setup_done', `Found: ${result.nickname}`);
+        // Reset attempts counter on success
+        this.autoSetupAttempts = 0;
       } else {
-        console.error('Auto-setup failed - please configure manually');
-        await this.setStatus('missing_hash', 'Auto-setup failed. Set account hash in options');
-        this.scheduleReconnect(); // Try again later
+        console.error(`Auto-setup attempt ${this.autoSetupAttempts} failed`);
+        if (this.autoSetupAttempts >= AgentConnection.MAX_AUTO_SETUP_ATTEMPTS) {
+          await this.setStatus('setup_failed', 'Could not detect Twitter account. Please open extension options and set account hash manually.');
+          // Don't schedule reconnect
+          return;
+        }
+        await this.setStatus('auto_setup_retry', `Attempt ${this.autoSetupAttempts} failed. Retrying in 10 seconds...`);
+        // Schedule retry with longer delay
+        this.scheduleReconnect(10000);
         return;
       }
     }
@@ -270,7 +289,7 @@ class AgentConnection {
     }, interval) as any;
   }
 
-  private scheduleReconnect(): void {
+  private scheduleReconnect(delay: number = 5000): void {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
     }
@@ -278,7 +297,7 @@ class AgentConnection {
     this.reconnectTimer = setTimeout(() => {
       console.log('Attempting to reconnect...');
       this.connect();
-    }, 5000) as any;
+    }, delay) as any;
   }
 
   private handleMessage(message: any): void {
