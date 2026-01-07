@@ -34,6 +34,7 @@ class TelegramMessage:
     text: str
     date: datetime
     x_links: List[str] = field(default_factory=list)
+    thread_id: Optional[int] = None  # For topic/thread filtering
     
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -43,7 +44,8 @@ class TelegramMessage:
             "sender_name": self.sender_name,
             "text": self.text,
             "date": self.date.isoformat() if self.date else None,
-            "x_links": self.x_links
+            "x_links": self.x_links,
+            "thread_id": self.thread_id
         }
 
 
@@ -58,6 +60,9 @@ class ChatInfo:
     
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
+
+# Alias for backward compatibility
+TelegramChat = ChatInfo
 
 
 class TelegramBotManager:
@@ -84,6 +89,7 @@ class TelegramBotManager:
         self.application: Optional[Application] = None
         self.bot: Optional[Bot] = None
         self.is_running = False
+        self.event_loop = None  # Store event loop for thread-safe calls
         
         # Callbacks for GUI updates
         self.on_new_message: Optional[Callable[[TelegramMessage], None]] = None
@@ -174,7 +180,8 @@ class TelegramBotManager:
                             sender_name=msg_data.get("sender_name", ""),
                             text=msg_data.get("text", ""),
                             date=date,
-                            x_links=msg_data.get("x_links", [])
+                            x_links=msg_data.get("x_links", []),
+                            thread_id=msg_data.get("thread_id")
                         )
                         self.messages.append(msg)
                     except Exception as e:
@@ -256,6 +263,9 @@ class TelegramBotManager:
             # Initialize and start application
             await self.application.initialize()
             await self.application.start()
+            
+            # Store the event loop for thread-safe calls
+            self.event_loop = asyncio.get_running_loop()
             
             # Start polling - use run_polling approach via updater
             if self.application.updater:
@@ -413,6 +423,9 @@ class TelegramBotManager:
         elif message.sender_chat:
             sender_name = message.sender_chat.title or "Channel"
         
+        # Get thread ID if this is a topic/reply message
+        thread_id = getattr(message, 'message_thread_id', None)
+        
         tg_message = TelegramMessage(
             message_id=message.message_id,
             chat_id=chat.id,
@@ -420,7 +433,8 @@ class TelegramBotManager:
             sender_name=sender_name,
             text=text,
             date=message.date,
-            x_links=x_links
+            x_links=x_links,
+            thread_id=thread_id
         )
         
         # Store message
@@ -435,9 +449,11 @@ class TelegramBotManager:
         if self.on_new_message:
             self.on_new_message(tg_message)
         
-        # Log if has X links
+        # Log if has X links and send immediate acknowledgment
         if x_links:
             logger.info(f"Found {len(x_links)} X.com links in message from {sender_name}")
+            # Send immediate acknowledgment
+            await self._send_link_acknowledgment(message, x_links)
     
     async def _handle_media(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         """Handle media messages (check captions for links)"""
@@ -465,6 +481,8 @@ class TelegramBotManager:
                 if message.from_user:
                     sender_name = message.from_user.full_name or message.from_user.username or "Unknown"
                 
+                thread_id = getattr(message, 'message_thread_id', None)
+                
                 tg_message = TelegramMessage(
                     message_id=message.message_id,
                     chat_id=chat.id,
@@ -472,7 +490,8 @@ class TelegramBotManager:
                     sender_name=sender_name,
                     text=f"[Media] {caption}",
                     date=message.date,
-                    x_links=x_links
+                    x_links=x_links,
+                    thread_id=thread_id
                 )
                 
                 self.messages.append(tg_message)
@@ -484,6 +503,142 @@ class TelegramBotManager:
                 
                 if self.on_new_message:
                     self.on_new_message(tg_message)
+                
+                # Send immediate acknowledgment
+                await self._send_link_acknowledgment(message, x_links)
+    
+    async def send_reply(self, chat_id: int, text: str, reply_to_message_id: int = None, 
+                         parse_mode: str = "Markdown") -> Optional[int]:
+        """
+        Send a reply message to a chat.
+        
+        Args:
+            chat_id: The chat ID to send to
+            text: The message text
+            reply_to_message_id: Optional message ID to reply to
+            parse_mode: Parse mode for formatting (Markdown/HTML)
+            
+        Returns:
+            Message ID if sent successfully, None otherwise
+        """
+        if not self.bot or not self.is_running:
+            logger.warning("Cannot send reply: bot not running")
+            return None
+        
+        try:
+            msg = await self.bot.send_message(
+                chat_id=chat_id,
+                text=text,
+                reply_to_message_id=reply_to_message_id,
+                parse_mode=parse_mode
+            )
+            return msg.message_id
+        except Exception as e:
+            logger.error(f"Failed to send reply: {e}")
+            return None
+    
+    async def edit_message(self, chat_id: int, message_id: int, text: str,
+                           parse_mode: str = "Markdown") -> bool:
+        """
+        Edit an existing message.
+        
+        Args:
+            chat_id: The chat ID
+            message_id: The message ID to edit
+            text: New message text
+            parse_mode: Parse mode for formatting
+            
+        Returns:
+            True if edited successfully
+        """
+        if not self.bot or not self.is_running:
+            logger.warning("Cannot edit message: bot not running")
+            return False
+        
+        try:
+            await self.bot.edit_message_text(
+                chat_id=chat_id,
+                message_id=message_id,
+                text=text,
+                parse_mode=parse_mode
+            )
+            return True
+        except Exception as e:
+            # Ignore "message is not modified" error
+            if "message is not modified" not in str(e).lower():
+                logger.error(f"Failed to edit message: {e}")
+            return False
+    
+    def send_reply_sync(self, chat_id: int, text: str, reply_to_message_id: int = None) -> bool:
+        """
+        Synchronous wrapper for send_reply.
+        Creates a new event loop if needed.
+        """
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                # Schedule in running loop
+                asyncio.ensure_future(
+                    self.send_reply(chat_id, text, reply_to_message_id)
+                )
+                return True
+            else:
+                return loop.run_until_complete(
+                    self.send_reply(chat_id, text, reply_to_message_id)
+                )
+        except RuntimeError:
+            # No event loop
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            try:
+                return loop.run_until_complete(
+                    self.send_reply(chat_id, text, reply_to_message_id)
+                )
+            finally:
+                loop.close()
+    
+    async def _send_link_acknowledgment(self, message, x_links: List[str]) -> None:
+        """Send acknowledgment when X.com link is detected (only if NOT monitored)"""
+        import requests
+        
+        chat_id = message.chat.id
+        
+        try:
+            # Wait a bit for GUI to check and potentially create execution
+            await asyncio.sleep(1.0)
+            
+            # Check if chat has active monitor settings
+            has_active_monitor = False
+            try:
+                resp = requests.get(f"{self.api_url}/api/chat-monitor/{chat_id}", timeout=2)
+                if resp.ok:
+                    data = resp.json()
+                    if data and isinstance(data, dict) and data.get("chat_id"):
+                        has_active_monitor = data.get("enabled", False)
+            except Exception as e:
+                logger.warning(f"Failed to check monitor settings: {e}")
+            
+            # If chat has active monitoring, GUI will send its own message with progress
+            # We only send acknowledgment if NOT monitored
+            if has_active_monitor:
+                # Don't send anything - GUI handles this with progress tracking
+                logger.info(f"Link in monitored chat {chat_id}, GUI will handle response")
+                return
+            
+            # Not monitored - send "not configured" message
+            links_count = len(x_links)
+            links_text = x_links[0][:50] + "..." if len(x_links[0]) > 50 else x_links[0]
+            if links_count > 1:
+                links_text += f" (+{links_count - 1} more)"
+            
+            msg = f"🔗 *X.com посилання виявлено!*\n\n📎 `{links_text}`\n\n"
+            msg += "ℹ️ Авто-виконання не налаштовано для цього чату.\n"
+            msg += "Налаштуйте моніторинг в GUI → Telegram → ⚙️ Monitor"
+            
+            await self.send_reply(chat_id, msg, message.message_id)
+            
+        except Exception as e:
+            logger.warning(f"Failed to send link acknowledgment: {e}")
     
     def get_messages_with_links(self, chat_id: Optional[int] = None) -> List[TelegramMessage]:
         """Get messages that contain X.com links"""

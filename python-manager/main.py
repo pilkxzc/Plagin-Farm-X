@@ -5,6 +5,7 @@ import uuid
 import hashlib
 import json
 import os
+from datetime import datetime, date
 from pathlib import Path
 from collections import deque
 from contextlib import asynccontextmanager, suppress
@@ -37,7 +38,8 @@ logging.basicConfig(level=logging.INFO)
 # AdsPower client
 adspower_url = os.getenv("ADSPOWER_API_URL", "http://local.adspower.net:50325")
 adspower_key = os.getenv("ADSPOWER_API_KEY", "")
-ads_client = AdsPowerClient(adspower_url, adspower_key) if adspower_key else None
+# AdsPower local API works without key
+ads_client = AdsPowerClient(adspower_url, adspower_key)
 
 # Optional Chrome extension path to auto-load on start (unpacked)
 extension_path = os.getenv("EXTENSION_PATH")
@@ -82,6 +84,7 @@ class LinkExecution(BaseModel):
     id: str
     link: str
     actions: List[str]  # ["view", "like", "follow", etc]
+    action_ratios: Dict[str, int] = {}  # {"view": 100, "like": 50} = 100% view, 50% like
     source: str = "manual"  # "manual" | "telegram" | "preset"
     source_chat_id: Optional[int] = None
     source_message: Optional[str] = None
@@ -104,6 +107,48 @@ class LinkExecution(BaseModel):
     failed_accounts: List[str] = []  # account_hashes that failed
     current_account: Optional[str] = None  # Currently processing account
     logs: List[str] = []
+    error: Optional[str] = None
+    
+    # Telegram progress tracking
+    progress_message_id: Optional[int] = None  # Message ID for progress updates (edit this message)
+
+
+class ChatMonitorSettings(BaseModel):
+    """Settings for auto-monitoring a Telegram chat"""
+    chat_id: int
+    chat_title: str = ""
+    chat_type: str = "group"  # "group" | "channel" | "supergroup"
+    
+    # Monitoring settings
+    enabled: bool = True
+    
+    # Actions to perform on X.com links with ratios (0-100%)
+    actions: List[str] = ["like"]  # ["view", "like", "retweet", "follow"]
+    action_ratios: Dict[str, int] = {"view": 100, "like": 100}  # % of accounts that do each action
+    
+    # How many accounts to use
+    accounts_count: int = 5
+    accounts_mode: str = "random"  # "random" | "sequential" | "all"
+    
+    # Delays
+    delay_min: int = 5
+    delay_max: int = 30
+    
+    # Filters
+    filter_keywords: List[str] = []  # Only process if message contains these words
+    filter_exclude: List[str] = []  # Skip if message contains these words
+    filter_thread_ids: List[int] = []  # Only specific thread IDs (0 = main chat)
+    filter_from_users: List[str] = []  # Only from specific users (usernames)
+    
+    # Limits
+    max_links_per_hour: int = 10
+    max_links_per_day: int = 50
+    
+    # Stats
+    links_processed_today: int = 0
+    links_processed_total: int = 0
+    last_link_at: Optional[str] = None
+    last_reset_date: Optional[str] = None
     error: Optional[str] = None
 
 
@@ -172,6 +217,9 @@ class State:
         self.telegram_messages: List[Dict] = []
         self.telegram_chats: Dict[int, Dict] = {}
         
+        # Chat monitoring settings (auto-execute on new X.com links)
+        self.chat_monitor_settings: Dict[int, ChatMonitorSettings] = {}
+        
         self._load()
 
     def _load(self) -> None:
@@ -206,6 +254,10 @@ class State:
             self.telegram_messages = data.get("telegram_messages", [])
             self.telegram_chats = {int(k): v for k, v in data.get("telegram_chats", {}).items()}
             
+            # Load chat monitor settings
+            for chat_id, settings in data.get("chat_monitor_settings", {}).items():
+                self.chat_monitor_settings[int(chat_id)] = ChatMonitorSettings(**settings)
+            
         except Exception as e:
             print(f"Failed to load state: {e}")
 
@@ -218,6 +270,7 @@ class State:
             "execution_settings": self.execution_settings.model_dump(),
             "telegram_messages": self.telegram_messages[-1000:],  # Keep last 1000 messages
             "telegram_chats": {str(k): v for k, v in self.telegram_chats.items()},
+            "chat_monitor_settings": {str(k): v.model_dump() for k, v in self.chat_monitor_settings.items()},
             "presets": {},  # Will be saved by presets code
         }
         # Preserve existing presets
@@ -269,22 +322,28 @@ def get_available_accounts(link: str, count: int, mode: str = "random") -> List[
     today = get_today_date()
     
     available = []
+    skipped_reasons = {"no_profile": 0, "disabled": 0, "already_done": 0, "daily_limit": 0}
+    
     for acc in state.accounts.values():
         # Skip disabled/banned
         if acc.status not in ("active",):
+            skipped_reasons["disabled"] += 1
             continue
         
         # Skip if no AdsPower profile
         if not acc.adspower_profile_id:
+            skipped_reasons["no_profile"] += 1
             continue
         
         # Check one_account_one_link
         if settings.one_account_one_link and link in acc.executed_links:
+            skipped_reasons["already_done"] += 1
             continue
         
         # Check daily limit
         if acc.last_used and acc.last_used.startswith(today):
             if acc.today_uses >= settings.max_daily_uses_per_account:
+                skipped_reasons["daily_limit"] += 1
                 continue
         else:
             # Reset daily counter if new day
@@ -293,7 +352,10 @@ def get_available_accounts(link: str, count: int, mode: str = "random") -> List[
         available.append(acc)
     
     if not available:
+        logger.warning(f"No available accounts! Skipped: {skipped_reasons}")
         return []
+    
+    logger.info(f"Available accounts: {len(available)}, skipped: {skipped_reasons}")
     
     # Apply selection mode
     if mode == "all":
@@ -400,9 +462,13 @@ async def execute_link_actions(execution_id: str) -> None:
                 
                 # Use Selenium to navigate and perform actions
                 # AdsPower returns: {"ws": {"puppeteer": "...", "selenium": "127.0.0.1:port"}, "webdriver": "path"}
+                logger.info(f"AdsPower start_result: {start_result}")
                 debug_port = start_result.get("debug_port") if isinstance(start_result, dict) else None
                 ws_data = start_result.get("ws", {}) if isinstance(start_result, dict) else {}
                 selenium_address = ws_data.get("selenium") if isinstance(ws_data, dict) else None
+                webdriver_path = start_result.get("webdriver") if isinstance(start_result, dict) else None
+                
+                logger.info(f"selenium_address: {selenium_address}, webdriver_path: {webdriver_path}")
                 
                 # Fallback to debug_port if no selenium address
                 if not selenium_address and debug_port:
@@ -414,23 +480,44 @@ async def execute_link_actions(execution_id: str) -> None:
                     from selenium.webdriver.common.by import By
                     from selenium.webdriver.support.ui import WebDriverWait
                     from selenium.webdriver.support import expected_conditions as EC
+                    from selenium.webdriver.remote.webdriver import WebDriver as RemoteWebDriver
                     
                     try:
                         # Clean up the address - remove any protocol prefix
                         clean_address = selenium_address.replace("http://", "").replace("https://", "").replace("ws://", "")
                         await broadcast_log(f"  🔗 Connecting to browser at {clean_address}")
                         
+                        # Use Remote WebDriver to connect to existing browser
+                        # AdsPower provides ChromeDriver endpoint, not direct CDP
                         options = Options()
                         options.add_experimental_option("debuggerAddress", clean_address)
-                        driver = webdriver.Chrome(options=options)
+                        
+                        # Try using service with the AdsPower's chromedriver
+                        if webdriver_path:
+                            from selenium.webdriver.chrome.service import Service
+                            service = Service(executable_path=webdriver_path)
+                            driver = webdriver.Chrome(service=service, options=options)
+                        else:
+                            # Fallback - let Selenium find chromedriver
+                            driver = webdriver.Chrome(options=options)
                         
                         # Navigate to link
                         driver.get(execution.link)
                         await asyncio.sleep(3)
                         
-                        # Perform actions
+                        # Perform actions based on ratios
+                        # action_ratios = {"view": 100, "like": 50} means 100% do view, 50% do like
+                        action_ratios = execution.action_ratios or {}
+                        
                         for action in execution.actions:
                             action_lower = action.lower()
+                            
+                            # Check if this account should do this action based on ratio
+                            ratio = action_ratios.get(action_lower, 100)  # Default 100%
+                            if ratio < 100 and random.randint(1, 100) > ratio:
+                                await broadcast_log(f"  ⏭ Skipping {action} (ratio: {ratio}%)")
+                                continue
+                            
                             try:
                                 if action_lower == "view":
                                     await broadcast_log(f"  👁 Viewing...")
@@ -535,6 +622,12 @@ async def execute_link_actions(execution_id: str) -> None:
                 if idx < len(accounts):
                     delay = random.randint(settings.delay_between_accounts_min, settings.delay_between_accounts_max)
                     await broadcast_log(f"  ⏳ Waiting {delay}s before next account...")
+                    
+                    # Send progress update to Telegram every 3 accounts or on last one
+                    if execution.source == "telegram" and execution.source_chat_id:
+                        if idx % 3 == 0 or idx == len(accounts):
+                            await send_telegram_progress(execution, idx, len(accounts))
+                    
                     await asyncio.sleep(delay)
         
         # Mark as completed
@@ -547,6 +640,10 @@ async def execute_link_actions(execution_id: str) -> None:
         
         await broadcast_log(f"✅ Execution completed: {len(execution.executed_accounts)} success, {len(execution.failed_accounts)} failed")
         
+        # Send completion message to Telegram if source was telegram
+        if execution.source == "telegram" and execution.source_chat_id:
+            await send_telegram_completion(execution)
+        
     except Exception as e:
         async with state.lock:
             execution.status = "failed"
@@ -554,15 +651,153 @@ async def execute_link_actions(execution_id: str) -> None:
             execution.completed_at = datetime.now().isoformat()
             state._save()
         await broadcast_log(f"❌ Execution failed: {e}")
+        
+        # Send failure message to Telegram
+        if execution.source == "telegram" and execution.source_chat_id:
+            await send_telegram_failure(execution, str(e))
+
+
+async def send_telegram_completion(execution: LinkExecution) -> None:
+    """Send completion notification to Telegram"""
+    global _gui_app
+    if not _gui_app or not _gui_app.tg_bot_manager:
+        return
+    
+    success = len(execution.executed_accounts)
+    failed = len(execution.failed_accounts)
+    total = success + failed
+    
+    # Calculate time taken
+    started = execution.started_at
+    completed = execution.completed_at
+    try:
+        start_dt = datetime.fromisoformat(started)
+        end_dt = datetime.fromisoformat(completed)
+        duration = (end_dt - start_dt).total_seconds()
+        duration_str = f"{int(duration // 60)}хв {int(duration % 60)}с" if duration >= 60 else f"{int(duration)}с"
+    except:
+        duration_str = "N/A"
+    
+    # Build message
+    link_short = execution.link.split("/")[-1][:20] if "/" in execution.link else execution.link[:30]
+    
+    if failed == 0:
+        emoji = "✅"
+        status = "Успішно виконано"
+    elif success > 0:
+        emoji = "⚠️"
+        status = "Частково виконано"
+    else:
+        emoji = "❌"
+        status = "Не вдалося"
+    
+    message = (
+        f"{emoji} *{status}*\n\n"
+        f"📎 `{link_short}...`\n"
+        f"👥 Акаунтів: {success}/{total}\n"
+        f"⏱ Час: {duration_str}\n"
+        f"🔖 ID: `{execution.id[:8]}`"
+    )
+    
+    try:
+        await _gui_app.tg_bot_manager.send_reply(
+            execution.source_chat_id,
+            message
+        )
+    except Exception as e:
+        logger.warning(f"Failed to send TG completion: {e}")
+
+
+async def send_telegram_failure(execution: LinkExecution, error: str) -> None:
+    """Send failure notification to Telegram"""
+    global _gui_app
+    if not _gui_app or not _gui_app.tg_bot_manager:
+        return
+    
+    link_short = execution.link.split("/")[-1][:20] if "/" in execution.link else execution.link[:30]
+    
+    message = (
+        f"❌ *Помилка виконання*\n\n"
+        f"📎 `{link_short}...`\n"
+        f"⚠️ {error[:100]}\n"
+        f"🔖 ID: `{execution.id[:8]}`"
+    )
+    
+    try:
+        await _gui_app.tg_bot_manager.send_reply(
+            execution.source_chat_id,
+            message
+        )
+    except Exception as e:
+        logger.warning(f"Failed to send TG failure: {e}")
+
+
+async def send_telegram_progress(execution: LinkExecution, current: int, total: int) -> None:
+    """Send progress update to Telegram"""
+    global _gui_app
+    if not _gui_app or not _gui_app.tg_bot_manager:
+        return
+    
+    success = len(execution.executed_accounts)
+    failed = len(execution.failed_accounts)
+    
+    # Calculate remaining time
+    if execution.started_at:
+        try:
+            start_dt = datetime.fromisoformat(execution.started_at)
+            elapsed = (datetime.now() - start_dt).total_seconds()
+            if current > 0:
+                time_per_account = elapsed / current
+                remaining_accounts = total - current
+                remaining_seconds = remaining_accounts * time_per_account
+                remaining_str = f"~{int(remaining_seconds // 60)}хв {int(remaining_seconds % 60)}с"
+            else:
+                remaining_str = "розраховується..."
+        except:
+            remaining_str = "N/A"
+    else:
+        remaining_str = "N/A"
+    
+    # Progress bar
+    progress_pct = int((current / total) * 100)
+    filled = int(progress_pct / 10)
+    bar = "▓" * filled + "░" * (10 - filled)
+    
+    link_short = execution.link.split("/")[-1][:15] if "/" in execution.link else execution.link[:20]
+    
+    message = (
+        f"⏳ *Виконання...*\n\n"
+        f"📎 `{link_short}...`\n"
+        f"[{bar}] {progress_pct}%\n"
+        f"👥 {current}/{total} акаунтів\n"
+        f"✅ {success} | ❌ {failed}\n"
+        f"⏱ Залишилось: {remaining_str}"
+    )
+    
+    try:
+        await _gui_app.tg_bot_manager.send_reply(
+            execution.source_chat_id,
+            message
+        )
+    except Exception as e:
+        logger.warning(f"Failed to send TG progress: {e}")
 
 
 async def link_execution_dispatcher() -> None:
     """Background task to process link execution queue"""
+    logger.info("Link execution dispatcher started")
     while True:
         await asyncio.sleep(1)
         
+        execution_id_to_run = None
+        
         async with state.lock:
             if not state.execution_queue:
+                continue
+            
+            # Check if we can run more
+            running_count = sum(1 for e in state.link_executions.values() if e.status == "running")
+            if running_count >= state.execution_settings.max_concurrent_browsers:
                 continue
             
             execution_id = state.execution_queue[0]
@@ -572,16 +807,17 @@ async def link_execution_dispatcher() -> None:
                 state.execution_queue.popleft()
                 continue
             
-            # Don't process if max concurrent reached
-            running_count = sum(1 for e in state.link_executions.values() if e.status == "running")
-            if running_count >= state.execution_settings.max_concurrent_browsers:
-                continue
-            
-            # Start execution
+            # Ready to start
             state.execution_queue.popleft()
+            execution_id_to_run = execution_id
         
-        # Run execution (non-blocking)
-        asyncio.create_task(execute_link_actions(execution_id))
+        # Run execution outside the lock
+        if execution_id_to_run:
+            try:
+                logger.info(f"Starting link execution task: {execution_id_to_run}")
+                asyncio.create_task(execute_link_actions(execution_id_to_run))
+            except Exception as e:
+                logger.error(f"Failed to create execution task: {e}")
 
 
 async def build_commands(execution_id: str, url: str, action: TaskAction) -> List[Dict[str, Any]]:
@@ -738,6 +974,9 @@ async def dispatcher() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Restore pending/running executions to queue on startup
+    await restore_pending_executions()
+    
     dispatcher_task = asyncio.create_task(dispatcher())
     link_dispatcher_task = asyncio.create_task(link_execution_dispatcher())
     try:
@@ -748,6 +987,28 @@ async def lifespan(app: FastAPI):
         with suppress(asyncio.CancelledError):
             await dispatcher_task
             await link_dispatcher_task
+
+
+async def restore_pending_executions():
+    """Restore pending and running executions after restart"""
+    async with state.lock:
+        restored_count = 0
+        for exec_id, execution in state.link_executions.items():
+            if execution.status in ("pending", "running"):
+                # Reset running to pending (will restart)
+                if execution.status == "running":
+                    execution.status = "pending"
+                    execution.current_account = None
+                    execution.logs.append("Restored after restart - will resume")
+                
+                # Add to queue if not already there
+                if exec_id not in state.execution_queue:
+                    state.execution_queue.append(exec_id)
+                    restored_count += 1
+        
+        if restored_count > 0:
+            state._save()
+            logger.info(f"Restored {restored_count} pending executions after restart")
 
 
 app.router.lifespan_context = lifespan
@@ -1248,27 +1509,30 @@ async def root():
 class CreateLinkExecutionRequest(BaseModel):
     link: str
     actions: List[str]  # ["view", "like", "follow", "retweet", "comment"]
+    action_ratios: Optional[Dict[str, int]] = None  # {"view": 100, "like": 50}
     accounts_count: int = 5
     accounts_mode: str = "random"  # "random" | "sequential" | "all"
     delay_min: int = 5
     delay_max: int = 30
     source: str = "manual"
     source_chat_id: Optional[int] = None
+    source_message: Optional[str] = None
     preset_id: Optional[str] = None
 
 
 @app.post("/api/link-executions")
 async def create_link_execution(payload: CreateLinkExecutionRequest):
     """Create a new link execution task"""
-    from datetime import datetime
     
     exec_id = str(uuid.uuid4())[:12]
     execution = LinkExecution(
         id=exec_id,
         link=payload.link,
         actions=payload.actions,
+        action_ratios=payload.action_ratios or {},
         source=payload.source,
         source_chat_id=payload.source_chat_id,
+        source_message=payload.source_message,
         preset_id=payload.preset_id,
         accounts_count=payload.accounts_count,
         accounts_mode=payload.accounts_mode,
@@ -1373,8 +1637,143 @@ async def get_telegram_messages(chat_id: Optional[int] = None, limit: int = 100)
 
 @app.get("/api/telegram/chats")
 async def get_telegram_chats():
-    """Get saved Telegram chats"""
-    return list(state.telegram_chats.values())
+    """Get saved Telegram chats - from telegram_chats and chat_monitor_settings"""
+    # Combine chats from both sources
+    all_chats = {}
+    
+    # Add from telegram_chats
+    for chat_id, chat in state.telegram_chats.items():
+        all_chats[int(chat_id)] = chat
+    
+    # Add from chat_monitor_settings (if not already present)
+    for chat_id, settings in state.chat_monitor_settings.items():
+        if int(chat_id) not in all_chats:
+            all_chats[int(chat_id)] = {
+                "chat_id": settings.chat_id,
+                "title": settings.chat_title,
+                "type": settings.chat_type
+            }
+    
+    return list(all_chats.values())
+
+
+# ==================== CHAT MONITOR SETTINGS API ====================
+
+@app.get("/api/chat-monitor")
+async def get_chat_monitor_settings():
+    """Get all chat monitor settings"""
+    return [s.model_dump() for s in state.chat_monitor_settings.values()]
+
+
+@app.get("/api/chat-monitor/{chat_id}")
+async def get_chat_monitor_setting(chat_id: int):
+    """Get monitor settings for a specific chat"""
+    if chat_id in state.chat_monitor_settings:
+        return state.chat_monitor_settings[chat_id].model_dump()
+    return None
+
+
+class ChatMonitorSettingsUpdate(BaseModel):
+    chat_title: Optional[str] = None
+    chat_type: Optional[str] = None
+    enabled: Optional[bool] = None
+    actions: Optional[List[str]] = None
+    action_ratios: Optional[Dict[str, int]] = None  # {"view": 100, "like": 50}
+    accounts_count: Optional[int] = None
+    accounts_mode: Optional[str] = None
+    delay_min: Optional[int] = None
+    delay_max: Optional[int] = None
+    filter_keywords: Optional[List[str]] = None
+    filter_exclude: Optional[List[str]] = None
+    filter_thread_ids: Optional[List[int]] = None
+    filter_from_users: Optional[List[str]] = None
+    max_links_per_hour: Optional[int] = None
+    max_links_per_day: Optional[int] = None
+
+
+@app.post("/api/chat-monitor/{chat_id}")
+async def create_or_update_chat_monitor(chat_id: int, settings: ChatMonitorSettingsUpdate):
+    """Create or update monitor settings for a chat"""
+    async with state.lock:
+        if chat_id in state.chat_monitor_settings:
+            # Update existing
+            existing = state.chat_monitor_settings[chat_id]
+            update_data = settings.model_dump(exclude_unset=True)
+            for key, value in update_data.items():
+                setattr(existing, key, value)
+        else:
+            # Create new
+            new_settings = ChatMonitorSettings(
+                chat_id=chat_id,
+                chat_title=settings.chat_title or f"Chat {chat_id}",
+                chat_type=settings.chat_type or "group",
+                enabled=settings.enabled if settings.enabled is not None else True,
+                actions=settings.actions or ["like"],
+                action_ratios=settings.action_ratios or {"view": 100, "like": 100},
+                accounts_count=settings.accounts_count or 5,
+                accounts_mode=settings.accounts_mode or "random",
+                delay_min=settings.delay_min or 5,
+                delay_max=settings.delay_max or 30,
+                filter_keywords=settings.filter_keywords or [],
+                filter_exclude=settings.filter_exclude or [],
+                filter_thread_ids=settings.filter_thread_ids or [],
+                filter_from_users=settings.filter_from_users or [],
+                max_links_per_hour=settings.max_links_per_hour or 10,
+                max_links_per_day=settings.max_links_per_day or 50,
+            )
+            state.chat_monitor_settings[chat_id] = new_settings
+        state._save()
+    return state.chat_monitor_settings[chat_id].model_dump()
+
+
+@app.delete("/api/chat-monitor/{chat_id}")
+async def delete_chat_monitor(chat_id: int):
+    """Delete monitor settings for a chat"""
+    async with state.lock:
+        if chat_id in state.chat_monitor_settings:
+            del state.chat_monitor_settings[chat_id]
+            state._save()
+            return {"status": "deleted"}
+    return {"status": "not_found"}
+
+
+@app.post("/api/chat-monitor/{chat_id}/toggle")
+async def toggle_chat_monitor(chat_id: int):
+    """Toggle monitoring on/off for a chat"""
+    async with state.lock:
+        if chat_id in state.chat_monitor_settings:
+            state.chat_monitor_settings[chat_id].enabled = not state.chat_monitor_settings[chat_id].enabled
+            state._save()
+            return {"enabled": state.chat_monitor_settings[chat_id].enabled}
+    return {"error": "Chat not found"}
+
+
+@app.post("/api/chat-monitor/{chat_id}/increment-counter")
+async def increment_chat_monitor_counter(chat_id: int):
+    """Increment the links processed counter for a chat"""
+    from datetime import date
+    async with state.lock:
+        if chat_id in state.chat_monitor_settings:
+            settings = state.chat_monitor_settings[chat_id]
+            today = date.today().isoformat()
+            
+            # Reset daily counter if new day
+            if settings.last_reset_date != today:
+                settings.links_processed_today = 0
+                settings.last_reset_date = today
+            
+            settings.links_processed_today += 1
+            settings.links_processed_total += 1
+            settings.last_link_at = datetime.now().isoformat()
+            state._save()
+            return {
+                "links_processed_today": settings.links_processed_today,
+                "links_processed_total": settings.links_processed_total
+            }
+    return {"error": "Chat not found"}
+
+
+# ==================== END CHAT MONITOR SETTINGS API ====================
 
 
 # ==================== END NEW EXECUTION SYSTEM API ====================
@@ -1652,6 +2051,13 @@ class GuiApp:
                 menu.grab_release()
         
         widget.bind("<Button-3>", show_menu)
+    
+    def _setup_copy_menus(self) -> None:
+        """Setup copy context menus for text widgets after they're created"""
+        if self.log_box:
+            self._add_copy_menu(self.log_box)
+        if self.console_text:
+            self._add_copy_menu(self.console_text)
     
     def _copy_selection(self, widget) -> None:
         """Copy selected text from widget to clipboard"""
@@ -2454,6 +2860,12 @@ class GuiApp:
         chats_scroll.config(command=self.tg_chats_list.yview)
         self.tg_chats_list.bind("<<ListboxSelect>>", self._tg_on_chat_select)
         
+        # Chat actions buttons
+        chat_btn_frame = ttk.Frame(chats_frame)
+        chat_btn_frame.pack(fill="x", pady=2)
+        ttk.Button(chat_btn_frame, text="⚙️ Monitor", command=self._tg_open_chat_monitor_settings).pack(side="left", padx=2)
+        ttk.Button(chat_btn_frame, text="🔄 Refresh", command=self._tg_populate_chats).pack(side="left", padx=2)
+        
         # Right panel - Messages (Telegram-style)
         msg_frame = ttk.LabelFrame(content_frame, text="Messages", padding=3)
         msg_frame.grid(row=0, column=1, sticky="nsew", padx=2)
@@ -2522,6 +2934,16 @@ class GuiApp:
         self.tg_bot_manager = None
         self.tg_current_chat_id = None
         self.tg_messages_data: List = []
+        
+        # Cache for chats and messages (for offline viewing)
+        self.tg_cached_chats: List = []
+        self.tg_cached_messages: List = []
+        
+        # Load history from API on startup
+        self.root.after(100, self._tg_load_history_from_server)
+        
+        # Auto-start Telegram bot if token is saved
+        self.root.after(500, self._tg_auto_start)
     
     def _build_presets_tab(self, notebook) -> None:
         """Build presets/templates tab for automated actions"""
@@ -2767,6 +3189,22 @@ class GuiApp:
         ttk.Label(stats_frame, textvariable=self.stat_total_executions).grid(row=0, column=3, sticky="w", padx=10)
         
         ttk.Button(stats_frame, text="🔄 Refresh Stats", command=self._refresh_stats).grid(row=1, column=0, columnspan=4, pady=5)
+        
+        # Start auto-refresh for executions
+        self._start_execution_auto_refresh()
+    
+    def _start_execution_auto_refresh(self) -> None:
+        """Auto-refresh executions list every 3 seconds if there are running executions"""
+        def check_and_refresh():
+            if hasattr(self, '_executions_data'):
+                has_running = any(e.get("status") == "running" for e in self._executions_data)
+                if has_running:
+                    self._refresh_executions()
+            # Schedule next check
+            self.root.after(3000, check_and_refresh)
+        
+        # Start the loop
+        self.root.after(3000, check_and_refresh)
     
     def _refresh_executions(self) -> None:
         """Refresh link executions list"""
@@ -2929,6 +3367,13 @@ class GuiApp:
                 self.root.after(0, lambda: self.stat_total_executions.set(f"Total executions: {len(executions)}"))
         
         self._run_bg(job)
+    
+    def _tg_auto_start(self) -> None:
+        """Auto-start Telegram bot if token is available"""
+        bot_token = self.tg_bot_token.get().strip()
+        if bot_token:
+            self._log("🤖 Auto-starting Telegram bot...")
+            self._tg_connect()
 
     def _tg_connect(self) -> None:
         """Start/Stop Telegram bot"""
@@ -3013,27 +3458,150 @@ class GuiApp:
         self.tg_connect_btn.configure(text="⏹ Stop Bot")
         self._log("✓ Telegram bot started successfully")
         self._log("ℹ️ Add this bot to groups/channels to monitor X.com links")
+        # Populate chats list after connection
+        self._tg_populate_chats()
+    
+    def _tg_load_history_from_server(self) -> None:
+        """Load chat history from server (without bot running)"""
+        def job():
+            try:
+                # Load chats
+                resp = self._safe_request_sync("GET", "/api/telegram/chats")
+                if resp and resp.ok:
+                    chats = resp.json()
+                    self.root.after(0, lambda: self._tg_fill_chats_from_data(chats))
+                
+                # Load messages
+                resp = self._safe_request_sync("GET", "/api/telegram/messages?limit=500")
+                if resp and resp.ok:
+                    messages_data = resp.json()
+                    # Convert to TelegramMessage objects for cache
+                    from telegram_bot import TelegramMessage
+                    converted = []
+                    for m in messages_data:
+                        msg = TelegramMessage(
+                            message_id=m.get("message_id", 0),
+                            chat_id=m.get("chat_id", 0),
+                            chat_title=m.get("chat_title", ""),
+                            sender_name=m.get("sender_name", ""),
+                            text=m.get("text", ""),
+                            x_links=m.get("x_links", []),
+                            date=None,
+                            thread_id=m.get("thread_id")
+                        )
+                        converted.append(msg)
+                    self.tg_cached_messages = converted
+                    self._log(f"📥 Loaded {len(converted)} messages from history")
+            except Exception as e:
+                self._log(f"Failed to load Telegram history: {e}")
+        
+        self._run_bg(job)
+    
+    def _tg_fill_chats_from_data(self, chats: List[dict]) -> None:
+        """Fill chats list from server data"""
+        from telegram_bot import TelegramChat
+        
+        # Convert to TelegramChat objects for cache
+        converted = []
+        for chat in chats:
+            chat_obj = TelegramChat(
+                chat_id=chat.get("chat_id", 0),
+                title=chat.get("title", f"Chat {chat.get('chat_id', 0)}"),
+                type=chat.get("type", "private")
+            )
+            converted.append(chat_obj)
+        self.tg_cached_chats = converted
+        
+        self._log(f"📥 Loaded {len(converted)} chats from history")
+        
+        # Load monitor settings and update display
+        def load_and_display():
+            try:
+                resp = requests.get(f"{self.server_url.get()}/api/chat-monitor", timeout=3)
+                monitor_settings = {}
+                if resp.ok:
+                    for s in resp.json():
+                        monitor_settings[s.get("chat_id")] = s.get("enabled", False)
+            except:
+                monitor_settings = {}
+            
+            def update_ui():
+                self.tg_chats_list.delete(0, "end")
+                for chat in converted:
+                    type_icon = "📢" if chat.type == "channel" else "👥" if chat.type in ["group", "supergroup"] else "👤"
+                    # Add monitor status indicator
+                    monitor_enabled = monitor_settings.get(chat.chat_id, False)
+                    status_icon = "🟢" if monitor_enabled else ""
+                    name = chat.title[:22] if monitor_enabled else chat.title[:25]
+                    self.tg_chats_list.insert("end", f"{type_icon} {status_icon}{name}")
+            
+            self.root.after(0, update_ui)
+        
+        # Show chats immediately
+        self.tg_chats_list.delete(0, "end")
+        for chat in converted:
+            icon = "📢" if chat.type == "channel" else "👥" if chat.type in ["group", "supergroup"] else "👤"
+            name = chat.title[:25] if chat.title else f"Chat {chat.chat_id}"
+            self.tg_chats_list.insert("end", f"{icon} {name}")
+        
+        # Then update with monitor status
+        self._run_bg(load_and_display)
     
     def _tg_populate_chats(self) -> None:
-        """Populate chats list from bot manager"""
-        if not self.tg_bot_manager:
-            return
-        
+        """Populate chats list from bot manager or cache"""
         self.tg_chats_list.delete(0, "end")
-        chats = self.tg_bot_manager.get_chats()
+        
+        # Get chats from bot or use cache
+        if self.tg_bot_manager:
+            chats = self.tg_bot_manager.get_chats()
+            # Update cache
+            self.tg_cached_chats = chats
+            self.tg_cached_messages = self.tg_bot_manager.messages.copy()
+        else:
+            chats = self.tg_cached_chats
+        
+        # Load monitor settings to show status
+        def load_and_display():
+            try:
+                resp = requests.get(f"{self.server_url.get()}/api/chat-monitor", timeout=3)
+                monitor_settings = {}
+                if resp.ok:
+                    for s in resp.json():
+                        monitor_settings[s.get("chat_id")] = s.get("enabled", False)
+            except:
+                monitor_settings = {}
+            
+            def update_ui():
+                self.tg_chats_list.delete(0, "end")
+                for chat in chats:
+                    type_icon = "📢" if chat.type == "channel" else "👥" if chat.type in ["group", "supergroup"] else "👤"
+                    # Add monitor status indicator
+                    monitor_enabled = monitor_settings.get(chat.chat_id, False)
+                    status_icon = "🟢" if monitor_enabled else ""
+                    name = chat.title[:22] if monitor_enabled else chat.title[:25]
+                    self.tg_chats_list.insert("end", f"{type_icon} {status_icon}{name}")
+            
+            self.root.after(0, update_ui)
+        
+        # Show chats immediately, then update with monitor status
         for chat in chats:
             icon = "📢" if chat.type == "channel" else "👥" if chat.type in ["group", "supergroup"] else "👤"
             name = chat.title[:25]
             self.tg_chats_list.insert("end", f"{icon} {name}")
+        
+        self._run_bg(load_and_display)
     
     def _tg_filter_chats(self) -> None:
         """Filter chats by search query"""
-        if not self.tg_bot_manager:
-            return
+        # Get chats from bot or cache
+        if self.tg_bot_manager:
+            chats = self.tg_bot_manager.get_chats()
+        else:
+            chats = self.tg_cached_chats
         
         query = self.tg_chat_filter.get().lower()
         self.tg_chats_list.delete(0, "end")
-        for chat in self.tg_bot_manager.get_chats():
+        for chat in chats:
             if query in chat.title.lower():
                 icon = "📢" if chat.type == "channel" else "👥" if chat.type in ["group", "supergroup"] else "👤"
                 name = chat.title[:25]
@@ -3041,15 +3609,17 @@ class GuiApp:
     
     def _tg_on_chat_select(self, event) -> None:
         """Handle chat selection"""
-        if not self.tg_bot_manager:
-            return
+        # Get chats from bot or cache
+        if self.tg_bot_manager:
+            chats = self.tg_bot_manager.get_chats()
+        else:
+            chats = self.tg_cached_chats
         
         sel = self.tg_chats_list.curselection()
         if not sel:
             return
         
         idx = sel[0]
-        chats = self.tg_bot_manager.get_chats()
         if idx < len(chats):
             chat = chats[idx]
             self.tg_current_chat_id = chat.chat_id
@@ -3057,14 +3627,17 @@ class GuiApp:
     
     def _tg_display_messages_for_chat(self, chat_id: int) -> None:
         """Display messages for selected chat"""
-        if not self.tg_bot_manager:
-            return
+        # Get messages from bot or cache
+        if self.tg_bot_manager:
+            all_messages = self.tg_bot_manager.messages
+        else:
+            all_messages = self.tg_cached_messages
         
         self.tg_messages.configure(state="normal")
         self.tg_messages.delete("1.0", "end")
         
         # Get messages for this chat
-        messages = [m for m in self.tg_bot_manager.messages if m.chat_id == chat_id]
+        messages = [m for m in all_messages if m.chat_id == chat_id]
         
         for msg in messages:
             # Sender and time
@@ -3118,18 +3691,233 @@ class GuiApp:
             if message.x_links:
                 self._log(f"📱 New X.com link in {message.chat_title}: {message.x_links[0]}")
                 
-                # Check for auto-execute presets
-                for preset_id, preset in self.action_presets.items():
-                    if preset.get("enabled") and preset.get("auto_execute"):
-                        self._log(f"🎯 Auto-executing preset: {preset.get('name')}")
-                        self._execute_preset_on_link(message.x_links[0], preset)
-                        break
+                # Check for chat monitor settings (new system)
+                self._check_auto_execute_for_message(message)
             
             # Refresh messages if current chat
             if message.chat_id == self.tg_current_chat_id:
                 self._tg_display_messages_for_chat(message.chat_id)
         
         self.root.after(0, update)
+    
+    def _check_auto_execute_for_message(self, message) -> None:
+        """Check if message should trigger auto-execution based on chat monitor settings"""
+        if not message.x_links:
+            return
+        
+        chat_id = message.chat_id
+        message_id = getattr(message, 'message_id', None)
+        
+        # Check if we have monitor settings for this chat
+        def job():
+            try:
+                resp = requests.get(f"{self.server_url.get()}/api/chat-monitor/{chat_id}", timeout=5)
+                if not resp.ok or not resp.json():
+                    return  # No settings for this chat
+                
+                settings = resp.json()
+                
+                # Check if enabled
+                if not settings.get("enabled", False):
+                    return
+                
+                # Check daily limit
+                today = date.today().isoformat()
+                if settings.get("last_reset_date") != today:
+                    # Reset daily counter (will be done on server side)
+                    pass
+                
+                if settings.get("links_processed_today", 0) >= settings.get("max_links_per_day", 50):
+                    self._log(f"⚠️ Daily limit reached for chat {message.chat_title}")
+                    # Send reply about limit
+                    if self.tg_bot_manager:
+                        self._send_tg_reply(chat_id, message_id,
+                            f"⚠️ Денний ліміт вичерпано ({settings.get('max_links_per_day', 50)} посилань)")
+                    return
+                
+                # Check keyword filters
+                filter_keywords = settings.get("filter_keywords", [])
+                if filter_keywords:
+                    text_lower = (message.text or "").lower()
+                    if not any(kw.lower() in text_lower for kw in filter_keywords):
+                        return  # Keyword not found
+                
+                # Check exclude filters
+                filter_exclude = settings.get("filter_exclude", [])
+                if filter_exclude:
+                    text_lower = (message.text or "").lower()
+                    if any(kw.lower() in text_lower for kw in filter_exclude):
+                        return  # Excluded keyword found
+                
+                # Check thread filter
+                filter_thread_ids = settings.get("filter_thread_ids", [])
+                thread_id = getattr(message, 'thread_id', 0) or 0
+                if filter_thread_ids and thread_id not in filter_thread_ids:
+                    return  # Thread not in filter
+                
+                # Check user filter
+                filter_from_users = settings.get("filter_from_users", [])
+                if filter_from_users:
+                    sender = (message.sender_name or "").lower().replace("@", "")
+                    if not any(u.lower().replace("@", "") == sender for u in filter_from_users):
+                        return  # User not in filter
+                
+                # Get queue info for reply
+                queue_info = self._get_queue_info()
+                
+                # All checks passed - create execution for each link
+                created_executions = []
+                for link in message.x_links:
+                    self._log(f"🤖 Auto-executing from chat {message.chat_title}: {link}")
+                    
+                    payload = {
+                        "link": link,
+                        "actions": settings.get("actions", ["like"]),
+                        "action_ratios": settings.get("action_ratios", {}),
+                        "accounts_count": settings.get("accounts_count", 5),
+                        "accounts_mode": settings.get("accounts_mode", "random"),
+                        "delay_min": settings.get("delay_min", 5),
+                        "delay_max": settings.get("delay_max", 30),
+                        "source": "telegram",
+                        "source_chat_id": chat_id,
+                        "source_message": message.text[:200] if message.text else ""
+                    }
+                    
+                    resp = requests.post(f"{self.server_url.get()}/api/link-executions", json=payload, timeout=5)
+                    if resp.ok:
+                        result = resp.json()
+                        exec_id = result.get('id', '')
+                        created_executions.append({"id": exec_id, "link": link, "accounts_count": payload["accounts_count"]})
+                        self._log(f"✓ Auto-execution created: {exec_id}")
+                        
+                        # Update counter on server
+                        requests.post(
+                            f"{self.server_url.get()}/api/chat-monitor/{chat_id}/increment-counter",
+                            timeout=5
+                        )
+                    else:
+                        self._log(f"✗ Failed to create auto-execution: {resp.text}")
+                
+                # Send initial progress message and save message_id for later edits
+                if created_executions and self.tg_bot_manager:
+                    self._send_initial_progress(chat_id, message_id, settings, queue_info, created_executions)
+                        
+            except Exception as e:
+                self._log(f"✗ Auto-execute error: {e}")
+        
+        self._run_bg(job)
+    
+    def _get_queue_info(self) -> dict:
+        """Get current execution queue information"""
+        try:
+            resp = requests.get(f"{self.server_url.get()}/api/link-executions", timeout=5)
+            if resp.ok:
+                executions = resp.json()
+                pending = [e for e in executions if e.get("status") == "pending"]
+                running = [e for e in executions if e.get("status") == "running"]
+                
+                # Estimate time
+                total_pending_accounts = sum(e.get("accounts_count", 5) for e in pending)
+                avg_delay = 15  # Average seconds per account
+                estimated_minutes = (total_pending_accounts * avg_delay) / 60
+                
+                return {
+                    "pending_count": len(pending),
+                    "running_count": len(running),
+                    "total_pending_accounts": total_pending_accounts,
+                    "estimated_minutes": round(estimated_minutes, 1)
+                }
+        except:
+            pass
+        return {"pending_count": 0, "running_count": 0, "estimated_minutes": 0}
+    
+    def _send_tg_reply(self, chat_id: int, message_id: int, text: str) -> None:
+        """Send a simple reply to Telegram"""
+        if not self.tg_bot_manager or not self.tg_bot_manager.is_running:
+            return
+        try:
+            # Use the bot's stored event loop for thread-safe calls
+            loop = self.tg_bot_manager.event_loop
+            if loop and loop.is_running():
+                asyncio.run_coroutine_threadsafe(
+                    self.tg_bot_manager.send_reply(chat_id, text, message_id),
+                    loop
+                )
+        except Exception as e:
+            self._log(f"Failed to send TG reply: {e}")
+    
+    def _send_initial_progress(self, chat_id: int, message_id: int, settings: dict, 
+                                queue_info: dict, created_executions: list) -> None:
+        """Send initial progress message and save message_id for later editing"""
+        if not self.tg_bot_manager:
+            return
+        
+        actions = settings.get("actions", ["like"])
+        ratios = settings.get("action_ratios", {})
+        
+        # Build actions string with ratios
+        action_strs = []
+        for action in actions:
+            ratio = ratios.get(action, 100)
+            if ratio < 100:
+                action_strs.append(f"{action} ({ratio}%)")
+            else:
+                action_strs.append(action)
+        
+        total_accounts = sum(e["accounts_count"] for e in created_executions)
+        
+        # Build initial progress message
+        for exec_data in created_executions:
+            link_short = exec_data["link"].split("/")[-1][:20] if "/" in exec_data["link"] else exec_data["link"][:25]
+            acc_count = exec_data["accounts_count"]
+            
+            if queue_info["pending_count"] > 1:
+                # There's a queue
+                msg = (
+                    f"⏳ *В черзі...*\n\n"
+                    f"📎 `{link_short}...`\n"
+                    f"[░░░░░░░░░░] 0%\n"
+                    f"👥 0/{acc_count} акаунтів\n"
+                    f"⚡ {', '.join(action_strs)}\n\n"
+                    f"📊 Перед вами: {queue_info['pending_count'] - 1} завдань\n"
+                    f"⏱ Приблизно: ~{queue_info['estimated_minutes']} хв"
+                )
+            else:
+                # No queue, starting now
+                msg = (
+                    f"⏳ *Виконання...*\n\n"
+                    f"📎 `{link_short}...`\n"
+                    f"[░░░░░░░░░░] 0%\n"
+                    f"👥 0/{acc_count} акаунтів\n"
+                    f"✅ 0 | ❌ 0\n"
+                    f"⏱ Залишилось: розраховується..."
+                )
+            
+            try:
+                # Send message and save message_id for later editing
+                loop = self.tg_bot_manager.event_loop
+                if loop and loop.is_running():
+                    future = asyncio.run_coroutine_threadsafe(
+                        self.tg_bot_manager.send_reply(chat_id, msg, message_id),
+                        loop
+                    )
+                    # Wait for result (message_id)
+                    sent_msg_id = future.result(timeout=10)
+                    
+                    if sent_msg_id:
+                        # Update execution with progress_message_id
+                        exec_id = exec_data["id"]
+                        try:
+                            requests.patch(
+                                f"{self.server_url.get()}/api/link-executions/{exec_id}/progress-message",
+                                json={"progress_message_id": sent_msg_id},
+                                timeout=5
+                            )
+                            self._log(f"Saved progress message ID {sent_msg_id} for execution {exec_id[:8]}")
+                        except Exception as e:
+                            self._log(f"Failed to save progress message ID: {e}")
+            except Exception as e:
+                self._log(f"Failed to send initial progress: {e}")
     
     def _tg_execute_action(self, action: str) -> None:
         """Execute action on selected link using new execution system"""
@@ -3172,6 +3960,249 @@ class GuiApp:
                 self._log(f"✗ Error: {e}")
         
         self._run_bg(job)
+    
+    def _tg_open_chat_monitor_settings(self) -> None:
+        """Open dialog to configure auto-monitoring for selected chat"""
+        # Get selected chat
+        if self.tg_bot_manager:
+            chats = self.tg_bot_manager.get_chats()
+        else:
+            chats = self.tg_cached_chats
+        
+        sel = self.tg_chats_list.curselection()
+        if not sel or sel[0] >= len(chats):
+            messagebox.showwarning("Warning", "Please select a chat first")
+            return
+        
+        chat = chats[sel[0]]
+        chat_id = chat.chat_id
+        chat_title = chat.title
+        
+        # Load current settings from server
+        def load_and_show():
+            try:
+                resp = requests.get(f"{self.server_url.get()}/api/chat-monitor/{chat_id}", timeout=5)
+                settings = resp.json() if resp.ok and resp.json() else None
+                self.root.after(0, lambda: self._show_chat_monitor_dialog(chat_id, chat_title, chat.type, settings))
+            except Exception as e:
+                self._log(f"Error loading chat settings: {e}")
+                self.root.after(0, lambda: self._show_chat_monitor_dialog(chat_id, chat_title, chat.type, None))
+        
+        self._run_bg(load_and_show)
+    
+    def _show_chat_monitor_dialog(self, chat_id: int, chat_title: str, chat_type: str, settings: dict = None) -> None:
+        """Show dialog to configure chat monitoring settings"""
+        dialog = tk.Toplevel(self.root)
+        dialog.title(f"Monitor Settings: {chat_title}")
+        dialog.geometry("500x600")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        
+        # Main frame with scrollbar
+        main_frame = ttk.Frame(dialog, padding=10)
+        main_frame.pack(fill="both", expand=True)
+        
+        row = 0
+        
+        # Chat info
+        ttk.Label(main_frame, text=f"Chat: {chat_title}", font=("Segoe UI", 11, "bold")).grid(row=row, column=0, columnspan=2, sticky="w", pady=5)
+        row += 1
+        ttk.Label(main_frame, text=f"ID: {chat_id} | Type: {chat_type}", foreground="gray").grid(row=row, column=0, columnspan=2, sticky="w")
+        row += 1
+        
+        ttk.Separator(main_frame, orient="horizontal").grid(row=row, column=0, columnspan=2, sticky="ew", pady=10)
+        row += 1
+        
+        # Enabled checkbox
+        enabled_var = tk.BooleanVar(value=settings.get("enabled", True) if settings else False)
+        ttk.Checkbutton(main_frame, text="🟢 Enable Auto-Monitoring", variable=enabled_var).grid(row=row, column=0, columnspan=2, sticky="w", pady=5)
+        row += 1
+        
+        # Actions with ratios
+        ttk.Label(main_frame, text="Actions & Ratios:", font=("Segoe UI", 10, "bold")).grid(row=row, column=0, sticky="w", pady=5)
+        row += 1
+        
+        current_actions = settings.get("actions", ["like"]) if settings else ["like"]
+        current_ratios = settings.get("action_ratios", {}) if settings else {}
+        action_vars = {}
+        ratio_vars = {}
+        
+        actions_frame = ttk.Frame(main_frame)
+        actions_frame.grid(row=row, column=0, columnspan=2, sticky="w", padx=10)
+        
+        # Header
+        ttk.Label(actions_frame, text="Action", width=10).grid(row=0, column=0, sticky="w")
+        ttk.Label(actions_frame, text="Enable", width=8).grid(row=0, column=1)
+        ttk.Label(actions_frame, text="Ratio %", width=10).grid(row=0, column=2)
+        ttk.Label(actions_frame, text="(% of accounts that perform this action)", foreground="gray").grid(row=0, column=3, sticky="w", padx=10)
+        
+        action_row = 1
+        for action in ["view", "like", "retweet", "follow", "comment"]:
+            ttk.Label(actions_frame, text=action.capitalize()).grid(row=action_row, column=0, sticky="w", pady=2)
+            
+            var = tk.BooleanVar(value=action in current_actions)
+            action_vars[action] = var
+            ttk.Checkbutton(actions_frame, variable=var).grid(row=action_row, column=1)
+            
+            ratio_var = tk.IntVar(value=current_ratios.get(action, 100))
+            ratio_vars[action] = ratio_var
+            ttk.Spinbox(actions_frame, from_=0, to=100, textvariable=ratio_var, width=5).grid(row=action_row, column=2, padx=5)
+            
+            action_row += 1
+        row += 1
+        
+        ttk.Separator(main_frame, orient="horizontal").grid(row=row, column=0, columnspan=2, sticky="ew", pady=10)
+        row += 1
+        
+        # Accounts count
+        ttk.Label(main_frame, text="Accounts to use:").grid(row=row, column=0, sticky="w", pady=5)
+        accounts_var = tk.IntVar(value=settings.get("accounts_count", 5) if settings else 5)
+        ttk.Spinbox(main_frame, from_=1, to=100, textvariable=accounts_var, width=10).grid(row=row, column=1, sticky="w")
+        row += 1
+        
+        # Accounts mode
+        ttk.Label(main_frame, text="Selection mode:").grid(row=row, column=0, sticky="w", pady=5)
+        mode_var = tk.StringVar(value=settings.get("accounts_mode", "random") if settings else "random")
+        ttk.Combobox(main_frame, textvariable=mode_var, values=["random", "sequential", "all"], state="readonly", width=15).grid(row=row, column=1, sticky="w")
+        row += 1
+        
+        # Delays
+        ttk.Label(main_frame, text="Delay between accounts (sec):").grid(row=row, column=0, sticky="w", pady=5)
+        delay_frame = ttk.Frame(main_frame)
+        delay_frame.grid(row=row, column=1, sticky="w")
+        delay_min_var = tk.IntVar(value=settings.get("delay_min", 5) if settings else 5)
+        delay_max_var = tk.IntVar(value=settings.get("delay_max", 30) if settings else 30)
+        ttk.Spinbox(delay_frame, from_=1, to=120, textvariable=delay_min_var, width=5).pack(side="left")
+        ttk.Label(delay_frame, text=" - ").pack(side="left")
+        ttk.Spinbox(delay_frame, from_=1, to=300, textvariable=delay_max_var, width=5).pack(side="left")
+        row += 1
+        
+        ttk.Separator(main_frame, orient="horizontal").grid(row=row, column=0, columnspan=2, sticky="ew", pady=10)
+        row += 1
+        
+        # Filters section
+        ttk.Label(main_frame, text="Filters:", font=("Segoe UI", 10, "bold")).grid(row=row, column=0, sticky="w", pady=5)
+        row += 1
+        
+        # Keywords filter
+        ttk.Label(main_frame, text="Only if contains (comma-sep):").grid(row=row, column=0, sticky="w", pady=2)
+        keywords_var = tk.StringVar(value=",".join(settings.get("filter_keywords", [])) if settings else "")
+        ttk.Entry(main_frame, textvariable=keywords_var, width=40).grid(row=row, column=1, sticky="w")
+        row += 1
+        
+        # Exclude filter
+        ttk.Label(main_frame, text="Exclude if contains:").grid(row=row, column=0, sticky="w", pady=2)
+        exclude_var = tk.StringVar(value=",".join(settings.get("filter_exclude", [])) if settings else "")
+        ttk.Entry(main_frame, textvariable=exclude_var, width=40).grid(row=row, column=1, sticky="w")
+        row += 1
+        
+        # Thread IDs filter
+        ttk.Label(main_frame, text="Thread IDs (0=main, comma-sep):").grid(row=row, column=0, sticky="w", pady=2)
+        threads_var = tk.StringVar(value=",".join(map(str, settings.get("filter_thread_ids", []))) if settings else "")
+        ttk.Entry(main_frame, textvariable=threads_var, width=40).grid(row=row, column=1, sticky="w")
+        row += 1
+        
+        # From users filter
+        ttk.Label(main_frame, text="Only from users (@user):").grid(row=row, column=0, sticky="w", pady=2)
+        users_var = tk.StringVar(value=",".join(settings.get("filter_from_users", [])) if settings else "")
+        ttk.Entry(main_frame, textvariable=users_var, width=40).grid(row=row, column=1, sticky="w")
+        row += 1
+        
+        ttk.Separator(main_frame, orient="horizontal").grid(row=row, column=0, columnspan=2, sticky="ew", pady=10)
+        row += 1
+        
+        # Limits section
+        ttk.Label(main_frame, text="Limits:", font=("Segoe UI", 10, "bold")).grid(row=row, column=0, sticky="w", pady=5)
+        row += 1
+        
+        ttk.Label(main_frame, text="Max links per hour:").grid(row=row, column=0, sticky="w", pady=2)
+        max_hour_var = tk.IntVar(value=settings.get("max_links_per_hour", 10) if settings else 10)
+        ttk.Spinbox(main_frame, from_=1, to=100, textvariable=max_hour_var, width=10).grid(row=row, column=1, sticky="w")
+        row += 1
+        
+        ttk.Label(main_frame, text="Max links per day:").grid(row=row, column=0, sticky="w", pady=2)
+        max_day_var = tk.IntVar(value=settings.get("max_links_per_day", 50) if settings else 50)
+        ttk.Spinbox(main_frame, from_=1, to=500, textvariable=max_day_var, width=10).grid(row=row, column=1, sticky="w")
+        row += 1
+        
+        # Stats display
+        if settings:
+            ttk.Separator(main_frame, orient="horizontal").grid(row=row, column=0, columnspan=2, sticky="ew", pady=10)
+            row += 1
+            ttk.Label(main_frame, text="Stats:", font=("Segoe UI", 10, "bold")).grid(row=row, column=0, sticky="w", pady=5)
+            row += 1
+            stats_text = f"Today: {settings.get('links_processed_today', 0)} | Total: {settings.get('links_processed_total', 0)}"
+            ttk.Label(main_frame, text=stats_text, foreground="gray").grid(row=row, column=0, columnspan=2, sticky="w")
+            row += 1
+        
+        # Buttons
+        btn_frame = ttk.Frame(main_frame)
+        btn_frame.grid(row=row, column=0, columnspan=2, pady=20)
+        
+        def save_settings():
+            # Collect all settings
+            selected_actions = [a for a, v in action_vars.items() if v.get()]
+            if not selected_actions:
+                selected_actions = ["like"]
+            
+            # Collect action ratios
+            action_ratios = {a: ratio_vars[a].get() for a in selected_actions}
+            
+            # Parse filters
+            keywords = [k.strip() for k in keywords_var.get().split(",") if k.strip()]
+            exclude = [k.strip() for k in exclude_var.get().split(",") if k.strip()]
+            users = [u.strip() for u in users_var.get().split(",") if u.strip()]
+            try:
+                threads = [int(t.strip()) for t in threads_var.get().split(",") if t.strip()]
+            except:
+                threads = []
+            
+            payload = {
+                "chat_title": chat_title,
+                "chat_type": chat_type,
+                "enabled": enabled_var.get(),
+                "actions": selected_actions,
+                "action_ratios": action_ratios,
+                "accounts_count": accounts_var.get(),
+                "accounts_mode": mode_var.get(),
+                "delay_min": delay_min_var.get(),
+                "delay_max": delay_max_var.get(),
+                "filter_keywords": keywords,
+                "filter_exclude": exclude,
+                "filter_thread_ids": threads,
+                "filter_from_users": users,
+                "max_links_per_hour": max_hour_var.get(),
+                "max_links_per_day": max_day_var.get(),
+            }
+            
+            def save_job():
+                try:
+                    resp = requests.post(f"{self.server_url.get()}/api/chat-monitor/{chat_id}", json=payload, timeout=5)
+                    if resp.ok:
+                        self._log(f"✓ Saved monitor settings for {chat_title}")
+                        self.root.after(0, dialog.destroy)
+                    else:
+                        self._log(f"✗ Failed to save: {resp.text}")
+                except Exception as e:
+                    self._log(f"✗ Error: {e}")
+            
+            self._run_bg(save_job)
+        
+        def delete_settings():
+            def delete_job():
+                try:
+                    resp = requests.delete(f"{self.server_url.get()}/api/chat-monitor/{chat_id}", timeout=5)
+                    if resp.ok:
+                        self._log(f"✓ Deleted monitor settings for {chat_title}")
+                        self.root.after(0, dialog.destroy)
+                except Exception as e:
+                    self._log(f"✗ Error: {e}")
+            self._run_bg(delete_job)
+        
+        ttk.Button(btn_frame, text="💾 Save", command=save_settings).pack(side="left", padx=10)
+        if settings:
+            ttk.Button(btn_frame, text="🗑 Delete", command=delete_settings).pack(side="left", padx=10)
+        ttk.Button(btn_frame, text="Cancel", command=dialog.destroy).pack(side="left", padx=10)
     
     def _tg_use_preset(self) -> None:
         """Apply preset to selected link"""
