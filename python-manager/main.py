@@ -552,7 +552,16 @@ async def execute_link_actions(execution_id: str) -> None:
                         
                         # Navigate to link
                         driver.get(execution.link)
-                        await asyncio.sleep(3)
+                        # Wait for page to load properly
+                        await asyncio.sleep(5)
+                        
+                        # Additional wait for Twitter to fully load
+                        try:
+                            WebDriverWait(driver, 10).until(
+                                EC.presence_of_element_located((By.CSS_SELECTOR, '[data-testid="tweet"]'))
+                            )
+                        except:
+                            await asyncio.sleep(3)  # Extra wait if tweet not found immediately
                         
                         # Perform actions based on ratios
                         # action_ratios = {"view": 100, "like": 50} means 100% do view, 50% do like
@@ -574,50 +583,79 @@ async def execute_link_actions(execution_id: str) -> None:
                                     
                                 elif action_lower == "like":
                                     await broadcast_log(f"  ❤️ Liking...")
-                                    try:
-                                        like_btn = WebDriverWait(driver, 5).until(
-                                            EC.element_to_be_clickable((By.CSS_SELECTOR, '[data-testid="like"]'))
-                                        )
-                                        like_btn.click()
-                                        await asyncio.sleep(1)
-                                    except Exception as e:
-                                        await broadcast_log(f"    ⚠ Like failed: {e}")
+                                    max_retries = 3
+                                    for attempt in range(max_retries):
+                                        try:
+                                            like_btn = WebDriverWait(driver, 8).until(
+                                                EC.element_to_be_clickable((By.CSS_SELECTOR, '[data-testid="like"]'))
+                                            )
+                                            like_btn.click()
+                                            await asyncio.sleep(1)
+                                            break  # Success
+                                        except Exception as e:
+                                            if attempt < max_retries - 1:
+                                                await broadcast_log(f"    ⏳ Retry {attempt + 1}/{max_retries}...")
+                                                await asyncio.sleep(2)  # Wait for page to load
+                                                driver.refresh()
+                                                await asyncio.sleep(3)
+                                            else:
+                                                await broadcast_log(f"    ⚠ Like failed after {max_retries} attempts: {e}")
                                     
                                 elif action_lower == "retweet":
                                     await broadcast_log(f"  🔄 Retweeting...")
-                                    try:
-                                        rt_btn = WebDriverWait(driver, 5).until(
-                                            EC.element_to_be_clickable((By.CSS_SELECTOR, '[data-testid="retweet"]'))
-                                        )
-                                        rt_btn.click()
-                                        await asyncio.sleep(0.5)
-                                        # Confirm retweet
-                                        confirm = WebDriverWait(driver, 3).until(
-                                            EC.element_to_be_clickable((By.CSS_SELECTOR, '[data-testid="retweetConfirm"]'))
-                                        )
-                                        confirm.click()
-                                        await asyncio.sleep(1)
-                                    except Exception as e:
-                                        await broadcast_log(f"    ⚠ Retweet failed: {e}")
+                                    max_retries = 3
+                                    for attempt in range(max_retries):
+                                        try:
+                                            rt_btn = WebDriverWait(driver, 8).until(
+                                                EC.element_to_be_clickable((By.CSS_SELECTOR, '[data-testid="retweet"]'))
+                                            )
+                                            rt_btn.click()
+                                            await asyncio.sleep(0.5)
+                                            # Confirm retweet
+                                            confirm = WebDriverWait(driver, 5).until(
+                                                EC.element_to_be_clickable((By.CSS_SELECTOR, '[data-testid="retweetConfirm"]'))
+                                            )
+                                            confirm.click()
+                                            await asyncio.sleep(1)
+                                            break  # Success
+                                        except Exception as e:
+                                            if attempt < max_retries - 1:
+                                                await broadcast_log(f"    ⏳ Retry {attempt + 1}/{max_retries}...")
+                                                await asyncio.sleep(2)
+                                                driver.refresh()
+                                                await asyncio.sleep(3)
+                                            else:
+                                                await broadcast_log(f"    ⚠ Retweet failed after {max_retries} attempts: {e}")
                                     
                                 elif action_lower == "follow":
                                     await broadcast_log(f"  ➕ Following...")
-                                    try:
-                                        # Find follow button - multiple possible selectors
-                                        follow_btn = None
-                                        for selector in ['[data-testid*="follow"]', '[role="button"][data-testid*="follow"]']:
-                                            try:
-                                                follow_btn = WebDriverWait(driver, 3).until(
-                                                    EC.element_to_be_clickable((By.CSS_SELECTOR, selector))
-                                                )
-                                                break
-                                            except:
-                                                continue
-                                        if follow_btn:
-                                            follow_btn.click()
-                                            await asyncio.sleep(1)
-                                    except Exception as e:
-                                        await broadcast_log(f"    ⚠ Follow failed: {e}")
+                                    max_retries = 3
+                                    for attempt in range(max_retries):
+                                        try:
+                                            # Find follow button - multiple possible selectors
+                                            follow_btn = None
+                                            for selector in ['[data-testid*="follow"]', '[role="button"][data-testid*="follow"]']:
+                                                try:
+                                                    follow_btn = WebDriverWait(driver, 5).until(
+                                                        EC.element_to_be_clickable((By.CSS_SELECTOR, selector))
+                                                    )
+                                                    break
+                                                except:
+                                                    continue
+                                            if follow_btn:
+                                                follow_btn.click()
+                                                await asyncio.sleep(1)
+                                                break  # Success
+                                            else:
+                                                raise Exception("Follow button not found")
+                                        except Exception as e:
+                                            if attempt < max_retries - 1:
+                                                await broadcast_log(f"    ⏳ Retry {attempt + 1}/{max_retries}...")
+                                                await asyncio.sleep(2)
+                                                driver.refresh()
+                                                await asyncio.sleep(3)
+                                            else:
+                                                await broadcast_log(f"    ⚠ Follow failed after {max_retries} attempts: {e}")
                                 
                                 await asyncio.sleep(random.randint(settings.delay_between_actions_min, settings.delay_between_actions_max))
                                 

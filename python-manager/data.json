@@ -28,14 +28,15 @@
       "status": "active",
       "adspower_profile_id": "kyowi38",
       "profile_number": 3,
-      "last_used": "2026-01-07T03:00:50.311738",
-      "today_uses": 4,
-      "total_uses": 4,
+      "last_used": "2026-01-07T06:14:03.284120",
+      "today_uses": 5,
+      "total_uses": 5,
       "executed_links": [
         "https://x.com/FrinandaShaumi/status/2008538891616161905",
         "https://x.com/megymin_xz/status/2008465612540928459",
         "https://x.com/megymin_xz/status/2008126682386026643",
-        "https://x.com/megymin_xz/status/2002957660543692821"
+        "https://x.com/megymin_xz/status/2002957660543692821",
+        "https://x.com/megymin_xz/status/2008480448691740980"
       ]
     },
     "95ddaf4f9b11cb0ca424f41de8ed13aa2104c4e939a7a31d124cb642b85428a2": {
@@ -44,10 +45,12 @@
       "status": "active",
       "adspower_profile_id": "kyowi39",
       "profile_number": 4,
-      "last_used": null,
-      "today_uses": 0,
-      "total_uses": 0,
-      "executed_links": []
+      "last_used": "2026-01-07T06:20:25.483008",
+      "today_uses": 1,
+      "total_uses": 1,
+      "executed_links": [
+        "https://x.com/megymin_xz/status/2008480448691740980"
+      ]
     },
     "b0c8764f73c9db3a001464868ddba99964e0b8812edc6006a8567bb2680ae28a": {
       "account_hash": "b0c8764f73c9db3a001464868ddba99964e0b8812edc6006a8567bb2680ae28a",
@@ -124,13 +127,14 @@
       "status": "active",
       "adspower_profile_id": "kyowi57",
       "profile_number": 57,
-      "last_used": "2026-01-07T03:09:15.289550",
-      "today_uses": 3,
-      "total_uses": 3,
+      "last_used": "2026-01-07T06:35:21.209704",
+      "today_uses": 4,
+      "total_uses": 4,
       "executed_links": [
         "https://x.com/FrinandaShaumi/status/2008538891616161905",
         "https://x.com/megymin_xz/status/2008465612540928459",
-        "https://x.com/megymin_xz/status/2002957660543692821"
+        "https://x.com/megymin_xz/status/2002957660543692821",
+        "https://x.com/megymin_xz/status/2008480448691740980"
       ]
     },
     "3006a5d735b67b75b9577a82898c15a53ccb81041ec40f079dc0ad97397d5be0": {
@@ -196,11 +200,12 @@
       "status": "active",
       "adspower_profile_id": "kyowi3t",
       "profile_number": 20,
-      "last_used": "2026-01-07T02:23:10.834792",
-      "today_uses": 1,
-      "total_uses": 1,
+      "last_used": "2026-01-07T06:27:28.449583",
+      "today_uses": 2,
+      "total_uses": 2,
       "executed_links": [
-        "https://x.com/megymin_xz/status/2008126682386026643"
+        "https://x.com/megymin_xz/status/2008126682386026643",
+        "https://x.com/megymin_xz/status/2008480448691740980"
       ]
     },
     "98d8c2fcaa3e31def00a5ac097bb7c8eda80506b4a0978bc608ef6cbc532a36b": {
@@ -209,14 +214,16 @@
       "status": "active",
       "adspower_profile_id": "kyowi4i",
       "profile_number": 38,
-      "last_used": "2026-01-07T02:48:06.425333",
-      "today_uses": 4,
-      "total_uses": 4,
+      "last_used": "2026-01-07T06:33:12.144738",
+      "today_uses": 6,
+      "total_uses": 6,
       "executed_links": [
         "https://x.com/FrinandaShaumi/status/2008538891616161905",
         "https://x.com/megymin_xz/status/2008465612540928459",
         "https://x.com/megymin_xz/status/2008126682386026643",
-        "https://x.com/megymin_xz/status/2003776984833216908"
+        "https://x.com/megymin_xz/status/2003776984833216908",
+        "https://x.com/megymin_xz/status/2008755865848025215?s=20",
+        "https://x.com/megymin_xz/status/2008480448691740980"
       ]
     },
     "090a1248a651292bb3fca5ebc7c8dc76f38c6641c7a2e0f42d8a716d3cf3b628": {
@@ -225,12 +232,13 @@
       "status": "active",
       "adspower_profile_id": "kyowi3v",
       "profile_number": 22,
-      "last_used": "2026-01-07T03:25:43.516312",
-      "today_uses": 2,
-      "total_uses": 2,
+      "last_used": "2026-01-07T06:21:42.016802",
+      "today_uses": 3,
+      "total_uses": 3,
       "executed_links": [
         "https://x.com/megymin_xz/status/2008126682386026643",
-        "https://x.com/megymin_xz/status/2002957660543692821"
+        "https://x.com/megymin_xz/status/2002957660543692821",
+        "https://x.com/megymin_xz/status/2008480448691740980"
       ]
     },
     "9a446a3d185b5960f6d0279640cc06a41ae8fcd6cbac0888d8e415ee34ccb31f": {
@@ -239,13 +247,14 @@
       "status": "active",
       "adspower_profile_id": "kyowi3w",
       "profile_number": 23,
-      "last_used": "2026-01-07T03:24:52.176690",
-      "today_uses": 3,
-      "total_uses": 3,
+      "last_used": "2026-01-07T06:34:37.841828",
+      "today_uses": 4,
+      "total_uses": 4,
       "executed_links": [
         "https://x.com/megymin_xz/status/2008465612540928459",
         "https://x.com/megymin_xz/status/2008126682386026643",
-        "https://x.com/megymin_xz/status/2002957660543692821"
+        "https://x.com/megymin_xz/status/2002957660543692821",
+        "https://x.com/megymin_xz/status/2008755865848025215?s=20"
       ]
     },
     "fbc118ae1f01ddb949404c78da4a8ffddf0286909edee9d2f1cc4bce7fdd47a5": {
@@ -254,11 +263,12 @@
       "status": "active",
       "adspower_profile_id": "kyowi3x",
       "profile_number": 24,
-      "last_used": "2026-01-07T01:49:13.289137",
-      "today_uses": 1,
-      "total_uses": 1,
+      "last_used": "2026-01-07T06:18:47.056192",
+      "today_uses": 2,
+      "total_uses": 2,
       "executed_links": [
-        "https://x.com/megymin_xz/status/2008465612540928459"
+        "https://x.com/megymin_xz/status/2008465612540928459",
+        "https://x.com/megymin_xz/status/2008480448691740980"
       ]
     },
     "cb1e78925bb95b2f0b2c2dddb18319f370ee5b05f448160335427cac0172a366": {
@@ -323,10 +333,12 @@
       "status": "active",
       "adspower_profile_id": "kyowi43",
       "profile_number": 28,
-      "last_used": null,
-      "today_uses": 0,
-      "total_uses": 0,
-      "executed_links": []
+      "last_used": "2026-01-07T06:17:21.882132",
+      "today_uses": 1,
+      "total_uses": 1,
+      "executed_links": [
+        "https://x.com/megymin_xz/status/2008480448691740980"
+      ]
     },
     "8923988fab74f55f46846a781fd507c39278f0827389b3cdd2684ac95ae7de12": {
       "account_hash": "8923988fab74f55f46846a781fd507c39278f0827389b3cdd2684ac95ae7de12",
@@ -403,14 +415,15 @@
       "status": "active",
       "adspower_profile_id": "kyowic3",
       "profile_number": 253,
-      "last_used": "2026-01-07T03:12:28.462200",
-      "today_uses": 4,
-      "total_uses": 4,
+      "last_used": "2026-01-07T06:23:48.267095",
+      "today_uses": 5,
+      "total_uses": 5,
       "executed_links": [
         "https://x.com/FrinandaShaumi/status/2008538891616161905",
         "https://x.com/megymin_xz/status/2008126682386026643",
         "https://x.com/megymin_xz/status/2008118224215228600",
-        "https://x.com/megymin_xz/status/2002957660543692821"
+        "https://x.com/megymin_xz/status/2002957660543692821",
+        "https://x.com/megymin_xz/status/2008480448691740980"
       ]
     },
     "b120da75b0b3f77bdf91cd3a721aa0791a7a3359adbb716b5fce7f5a74807909": {
@@ -631,12 +644,13 @@
       "status": "active",
       "adspower_profile_id": "kyowi4u",
       "profile_number": 47,
-      "last_used": "2026-01-07T02:43:17.280487",
-      "today_uses": 2,
-      "total_uses": 2,
+      "last_used": "2026-01-07T06:39:50.656196",
+      "today_uses": 3,
+      "total_uses": 3,
       "executed_links": [
         "https://x.com/megymin_xz/status/2008465612540928459",
-        "https://x.com/megymin_xz/status/2008118224215228600"
+        "https://x.com/megymin_xz/status/2008118224215228600",
+        "https://x.com/megymin_xz/status/2008480448691740980"
       ]
     },
     "5fc20ca0cacc704f5c9022e0be30548abef78268c125c97e01bf31ca5dbed0c3": {
@@ -656,10 +670,12 @@
       "status": "active",
       "adspower_profile_id": "kyowi4w",
       "profile_number": 49,
-      "last_used": null,
-      "today_uses": 0,
-      "total_uses": 0,
-      "executed_links": []
+      "last_used": "2026-01-07T06:15:03.622305",
+      "today_uses": 1,
+      "total_uses": 1,
+      "executed_links": [
+        "https://x.com/megymin_xz/status/2008480448691740980"
+      ]
     },
     "923a32fc1861b74216148821ff65cd77a58f74cf0354368d4dba055726420dab": {
       "account_hash": "923a32fc1861b74216148821ff65cd77a58f74cf0354368d4dba055726420dab",
@@ -828,13 +844,14 @@
       "status": "active",
       "adspower_profile_id": "kyowi5g",
       "profile_number": 65,
-      "last_used": "2026-01-07T02:41:02.454066",
-      "today_uses": 3,
-      "total_uses": 3,
+      "last_used": "2026-01-07T06:28:55.417750",
+      "today_uses": 4,
+      "total_uses": 4,
       "executed_links": [
         "https://x.com/megymin_xz/status/2008465612540928459",
         "https://x.com/megymin_xz/status/2008126682386026643",
-        "https://x.com/megymin_xz/status/2008118224215228600"
+        "https://x.com/megymin_xz/status/2008118224215228600",
+        "https://x.com/megymin_xz/status/2008480448691740980"
       ]
     },
     "d24439a6f0bca91fa2fcb07281c99241974b90e2132c3abdb8e2e2a6b633bd10": {
@@ -915,13 +932,14 @@
       "status": "active",
       "adspower_profile_id": "kyowi5p",
       "profile_number": 72,
-      "last_used": "2026-01-07T03:10:02.922904",
-      "today_uses": 3,
-      "total_uses": 3,
+      "last_used": "2026-01-07T06:29:58.939151",
+      "today_uses": 4,
+      "total_uses": 4,
       "executed_links": [
         "https://x.com/megymin_xz/status/2008126682386026643",
         "https://x.com/megymin_xz/status/2008118224215228600",
-        "https://x.com/megymin_xz/status/2002957660543692821"
+        "https://x.com/megymin_xz/status/2002957660543692821",
+        "https://x.com/megymin_xz/status/2008480448691740980"
       ]
     },
     "99dcfc3d3b699b2419490c9e3312b2c4752e21499cbc4e7e470ef66aefe66251": {
@@ -965,12 +983,13 @@
       "status": "active",
       "adspower_profile_id": "kyowi5u",
       "profile_number": 76,
-      "last_used": "2026-01-07T02:14:03.794797",
-      "today_uses": 2,
-      "total_uses": 2,
+      "last_used": "2026-01-07T06:23:06.680221",
+      "today_uses": 3,
+      "total_uses": 3,
       "executed_links": [
         "https://x.com/megymin_xz/status/2008465612540928459",
-        "https://x.com/megymin_xz/status/2008126682386026643"
+        "https://x.com/megymin_xz/status/2008126682386026643",
+        "https://x.com/megymin_xz/status/2008480448691740980"
       ]
     },
     "a94531f91e1d8ca2177096e4cf1157c318391f70e48348ba3d7254f5fdd658ab": {
@@ -979,11 +998,12 @@
       "status": "active",
       "adspower_profile_id": "kyowi5v",
       "profile_number": 77,
-      "last_used": "2026-01-07T02:34:01.668458",
-      "today_uses": 1,
-      "total_uses": 1,
+      "last_used": "2026-01-07T06:21:09.201161",
+      "today_uses": 2,
+      "total_uses": 2,
       "executed_links": [
-        "https://x.com/megymin_xz/status/2008118224215228600"
+        "https://x.com/megymin_xz/status/2008118224215228600",
+        "https://x.com/megymin_xz/status/2008480448691740980"
       ]
     },
     "2287d12d9d110604eb174556d1aa9ee9dd44ec6ca373d22a470290dc92e922fc": {
@@ -1080,11 +1100,12 @@
       "status": "active",
       "adspower_profile_id": "kyowi67",
       "profile_number": 85,
-      "last_used": "2026-01-07T02:36:05.334870",
-      "today_uses": 1,
-      "total_uses": 1,
+      "last_used": "2026-01-07T06:31:11.892573",
+      "today_uses": 2,
+      "total_uses": 2,
       "executed_links": [
-        "https://x.com/megymin_xz/status/2008126682386026643"
+        "https://x.com/megymin_xz/status/2008126682386026643",
+        "https://x.com/megymin_xz/status/2008480448691740980"
       ]
     },
     "fa6fef2b80d7ffdbf5a6877cd538a73328dd7acaf0a1bc131831985730674de3": {
@@ -1134,13 +1155,14 @@
       "status": "active",
       "adspower_profile_id": "kyowi6b",
       "profile_number": 89,
-      "last_used": "2026-01-07T03:07:20.889956",
-      "today_uses": 3,
-      "total_uses": 3,
+      "last_used": "2026-01-07T06:28:18.475389",
+      "today_uses": 4,
+      "total_uses": 4,
       "executed_links": [
         "https://x.com/FrinandaShaumi/status/2008538891616161905",
         "https://x.com/megymin_xz/status/2008465612540928459",
-        "https://x.com/megymin_xz/status/2002957660543692821"
+        "https://x.com/megymin_xz/status/2002957660543692821",
+        "https://x.com/megymin_xz/status/2008480448691740980"
       ]
     },
     "4775f22785de56faa2e5e0eb6f6d55b160878f34e5da9fa399dab69e30c91681": {
@@ -1174,11 +1196,12 @@
       "status": "active",
       "adspower_profile_id": "kyowi6d",
       "profile_number": 91,
-      "last_used": "2026-01-07T01:59:56.762396",
-      "today_uses": 1,
-      "total_uses": 1,
+      "last_used": "2026-01-07T06:18:06.532408",
+      "today_uses": 2,
+      "total_uses": 2,
       "executed_links": [
-        "https://x.com/megymin_xz/status/2008465612540928459"
+        "https://x.com/megymin_xz/status/2008465612540928459",
+        "https://x.com/megymin_xz/status/2008480448691740980"
       ]
     },
     "47b27e49678634f79a166e15ba55d6e6d3aa66388051b2618bdef8513aa5b9bd": {
@@ -1187,13 +1210,14 @@
       "status": "active",
       "adspower_profile_id": "kyowi6e",
       "profile_number": 92,
-      "last_used": "2026-01-07T03:15:16.624764",
-      "today_uses": 3,
-      "total_uses": 3,
+      "last_used": "2026-01-07T06:38:23.918120",
+      "today_uses": 4,
+      "total_uses": 4,
       "executed_links": [
         "https://x.com/FrinandaShaumi/status/2008538891616161905",
         "https://x.com/megymin_xz/status/2003640549585395778",
-        "https://x.com/megymin_xz/status/2002957660543692821"
+        "https://x.com/megymin_xz/status/2002957660543692821",
+        "https://x.com/megymin_xz/status/2008755865848025215?s=20"
       ]
     },
     "7dc05f90e0f62e9080b18b34324cdffa3c58ce97988ef0d41692716f03ec917f": {
@@ -1275,12 +1299,13 @@
       "status": "active",
       "adspower_profile_id": "kyowi6m",
       "profile_number": 99,
-      "last_used": "2026-01-07T03:06:34.367067",
-      "today_uses": 2,
-      "total_uses": 2,
+      "last_used": "2026-01-07T06:40:36.214454",
+      "today_uses": 3,
+      "total_uses": 3,
       "executed_links": [
         "https://x.com/megymin_xz/status/2008126682386026643",
-        "https://x.com/megymin_xz/status/2002957660543692821"
+        "https://x.com/megymin_xz/status/2002957660543692821",
+        "https://x.com/megymin_xz/status/2008755865848025215?s=20"
       ]
     },
     "81173375fa15d0b82302d1fd294bee28cdd1e2a403d2ce7de2d4b62f7905781a": {
@@ -1341,14 +1366,15 @@
       "status": "active",
       "adspower_profile_id": "kyowi6s",
       "profile_number": 104,
-      "last_used": "2026-01-07T03:37:52.145072",
-      "today_uses": 4,
-      "total_uses": 4,
+      "last_used": "2026-01-07T06:15:51.012075",
+      "today_uses": 5,
+      "total_uses": 5,
       "executed_links": [
         "https://x.com/megymin_xz/status/2008126682386026643",
         "https://x.com/megymin_xz/status/2003776984833216908",
         "https://x.com/megymin_xz/status/2003640549585395778",
-        "https://x.com/megymin_xz/status/2002957660543692821"
+        "https://x.com/megymin_xz/status/2002957660543692821",
+        "https://x.com/megymin_xz/status/2008480448691740980"
       ]
     },
     "e10aee29a6f122b7894dacc185c28f7efdb750eb3aaa0b28f73764fbf5eabb16": {
@@ -1368,12 +1394,13 @@
       "status": "active",
       "adspower_profile_id": "kyowi6u",
       "profile_number": 106,
-      "last_used": "2026-01-07T02:27:28.554130",
-      "today_uses": 2,
-      "total_uses": 2,
+      "last_used": "2026-01-07T06:25:19.667843",
+      "today_uses": 3,
+      "total_uses": 3,
       "executed_links": [
         "https://x.com/FrinandaShaumi/status/2008538891616161905",
-        "https://x.com/megymin_xz/status/2008126682386026643"
+        "https://x.com/megymin_xz/status/2008126682386026643",
+        "https://x.com/megymin_xz/status/2008480448691740980"
       ]
     },
     "4626de8f863aa2b970ecf87706e9a1366fa4ee97c84d83e7bd1df17a567167b5": {
@@ -1407,12 +1434,13 @@
       "status": "active",
       "adspower_profile_id": "kyowi6x",
       "profile_number": 109,
-      "last_used": "2026-01-07T02:18:09.798937",
-      "today_uses": 2,
-      "total_uses": 2,
+      "last_used": "2026-01-07T06:32:07.498587",
+      "today_uses": 3,
+      "total_uses": 3,
       "executed_links": [
         "https://x.com/FrinandaShaumi/status/2008538891616161905",
-        "https://x.com/megymin_xz/status/2008126682386026643"
+        "https://x.com/megymin_xz/status/2008126682386026643",
+        "https://x.com/megymin_xz/status/2008480448691740980"
       ]
     },
     "8b3d48b8f44516c04851ab5d6a9aeeab4434bc63a4a81a764210eee3d2e012dc": {
@@ -1421,12 +1449,13 @@
       "status": "active",
       "adspower_profile_id": "kyowi6y",
       "profile_number": 110,
-      "last_used": "2026-01-07T03:36:14.111556",
-      "today_uses": 2,
-      "total_uses": 2,
+      "last_used": "2026-01-07T06:16:37.611312",
+      "today_uses": 3,
+      "total_uses": 3,
       "executed_links": [
         "https://x.com/megymin_xz/status/2008465612540928459",
-        "https://x.com/megymin_xz/status/2002957660543692821"
+        "https://x.com/megymin_xz/status/2002957660543692821",
+        "https://x.com/megymin_xz/status/2008480448691740980"
       ]
     },
     "291277f70b4abc2ca0e866db5adfafdc26efd181d91241c7f727a647fe5c859c": {
@@ -1564,11 +1593,12 @@
       "status": "active",
       "adspower_profile_id": "kyowi7a",
       "profile_number": 120,
-      "last_used": "2026-01-07T01:18:59.387087",
-      "today_uses": 1,
-      "total_uses": 1,
+      "last_used": "2026-01-07T06:32:48.989288",
+      "today_uses": 2,
+      "total_uses": 2,
       "executed_links": [
-        "https://x.com/megymin_xz/status/2008480448691740980"
+        "https://x.com/megymin_xz/status/2008480448691740980",
+        "https://x.com/megymin_xz/status/2008755865848025215?s=20"
       ]
     },
     "12093650cffeb12e345a265d8ff53306403d72dcff83d61e03b42c19f1a69c1b": {
@@ -1798,10 +1828,12 @@
       "status": "active",
       "adspower_profile_id": "kyowi7w",
       "profile_number": 137,
-      "last_used": null,
-      "today_uses": 0,
-      "total_uses": 0,
-      "executed_links": []
+      "last_used": "2026-01-07T06:30:55.832275",
+      "today_uses": 1,
+      "total_uses": 1,
+      "executed_links": [
+        "https://x.com/megymin_xz/status/2008755865848025215?s=20"
+      ]
     },
     "51a286025361547bb5e9f75303b1fb13d4dc77808b5796f4c2b8afd8c9cfe519": {
       "account_hash": "51a286025361547bb5e9f75303b1fb13d4dc77808b5796f4c2b8afd8c9cfe519",
@@ -1974,10 +2006,12 @@
       "status": "active",
       "adspower_profile_id": "kyowi8f",
       "profile_number": 153,
-      "last_used": null,
-      "today_uses": 0,
-      "total_uses": 0,
-      "executed_links": []
+      "last_used": "2026-01-07T06:38:33.958077",
+      "today_uses": 1,
+      "total_uses": 1,
+      "executed_links": [
+        "https://x.com/megymin_xz/status/2008480448691740980"
+      ]
     },
     "45e8b7a00513011cd57f056a5306e882c14722fe817fb7589b6c866826bbd3a0": {
       "account_hash": "45e8b7a00513011cd57f056a5306e882c14722fe817fb7589b6c866826bbd3a0",
@@ -2293,10 +2327,12 @@
       "status": "active",
       "adspower_profile_id": "kyowi9k",
       "profile_number": 182,
-      "last_used": null,
-      "today_uses": 0,
-      "total_uses": 0,
-      "executed_links": []
+      "last_used": "2026-01-07T06:26:02.731338",
+      "today_uses": 1,
+      "total_uses": 1,
+      "executed_links": [
+        "https://x.com/megymin_xz/status/2008480448691740980"
+      ]
     },
     "64901bfebb8d8c783e874e7ee3e85c719f479aa99406eb9c95f689ed45d36371": {
       "account_hash": "64901bfebb8d8c783e874e7ee3e85c719f479aa99406eb9c95f689ed45d36371",
@@ -2337,10 +2373,12 @@
       "status": "active",
       "adspower_profile_id": "kyowi9p",
       "profile_number": 186,
-      "last_used": null,
-      "today_uses": 0,
-      "total_uses": 0,
-      "executed_links": []
+      "last_used": "2026-01-07T06:35:31.286835",
+      "today_uses": 1,
+      "total_uses": 1,
+      "executed_links": [
+        "https://x.com/megymin_xz/status/2008755865848025215?s=20"
+      ]
     },
     "3081452f9ea37ea9d15884f8ef627845352488eaf984261a2c96b747959407a4": {
       "account_hash": "3081452f9ea37ea9d15884f8ef627845352488eaf984261a2c96b747959407a4",
@@ -2359,10 +2397,12 @@
       "status": "active",
       "adspower_profile_id": "kyowi9r",
       "profile_number": 188,
-      "last_used": null,
-      "today_uses": 0,
-      "total_uses": 0,
-      "executed_links": []
+      "last_used": "2026-01-07T06:26:49.813066",
+      "today_uses": 1,
+      "total_uses": 1,
+      "executed_links": [
+        "https://x.com/megymin_xz/status/2008480448691740980"
+      ]
     },
     "c462c2be4fc5c514e765fd8302fc775e62ee0759d47583a989ad454107db2919": {
       "account_hash": "c462c2be4fc5c514e765fd8302fc775e62ee0759d47583a989ad454107db2919",
@@ -2403,10 +2443,12 @@
       "status": "active",
       "adspower_profile_id": "kyowi9w",
       "profile_number": 192,
-      "last_used": null,
-      "today_uses": 0,
-      "total_uses": 0,
-      "executed_links": []
+      "last_used": "2026-01-07T06:24:37.461618",
+      "today_uses": 1,
+      "total_uses": 1,
+      "executed_links": [
+        "https://x.com/megymin_xz/status/2008480448691740980"
+      ]
     },
     "4ebde91c0db1e902008940769a073580271dfe808f4390269fa434b9ff26c308": {
       "account_hash": "4ebde91c0db1e902008940769a073580271dfe808f4390269fa434b9ff26c308",
@@ -2689,10 +2731,12 @@
       "status": "active",
       "adspower_profile_id": "kyowiat",
       "profile_number": 218,
-      "last_used": null,
-      "today_uses": 0,
-      "total_uses": 0,
-      "executed_links": []
+      "last_used": "2026-01-07T06:33:47.818733",
+      "today_uses": 1,
+      "total_uses": 1,
+      "executed_links": [
+        "https://x.com/megymin_xz/status/2008755865848025215?s=20"
+      ]
     },
     "61285390cb027f2621be38872f6b2babed5795593d4f75583e2978f2612f15d5": {
       "account_hash": "61285390cb027f2621be38872f6b2babed5795593d4f75583e2978f2612f15d5",
@@ -2832,10 +2876,12 @@
       "status": "active",
       "adspower_profile_id": "kyowibb",
       "profile_number": 231,
-      "last_used": null,
-      "today_uses": 0,
-      "total_uses": 0,
-      "executed_links": []
+      "last_used": "2026-01-07T06:19:39.236307",
+      "today_uses": 1,
+      "total_uses": 1,
+      "executed_links": [
+        "https://x.com/megymin_xz/status/2008480448691740980"
+      ]
     },
     "4333ac61a4833557f9dfe0fc70b5ac33848fe5531e2e5584433e1364682268cd": {
       "account_hash": "4333ac61a4833557f9dfe0fc70b5ac33848fe5531e2e5584433e1364682268cd",
@@ -2942,10 +2988,12 @@
       "status": "active",
       "adspower_profile_id": "kyowibn",
       "profile_number": 241,
-      "last_used": null,
-      "today_uses": 0,
-      "total_uses": 0,
-      "executed_links": []
+      "last_used": "2026-01-07T06:34:23.779408",
+      "today_uses": 1,
+      "total_uses": 1,
+      "executed_links": [
+        "https://x.com/megymin_xz/status/2008480448691740980"
+      ]
     },
     "22e73b230c01866b297ba71b826ac78f1a13570c3920094bc55ffb513f59793c": {
       "account_hash": "22e73b230c01866b297ba71b826ac78f1a13570c3920094bc55ffb513f59793c",
@@ -2953,10 +3001,13 @@
       "status": "active",
       "adspower_profile_id": "kyowibo",
       "profile_number": 242,
-      "last_used": null,
-      "today_uses": 0,
-      "total_uses": 0,
-      "executed_links": []
+      "last_used": "2026-01-07T06:39:26.354455",
+      "today_uses": 2,
+      "total_uses": 2,
+      "executed_links": [
+        "https://x.com/megymin_xz/status/2008480448691740980",
+        "https://x.com/megymin_xz/status/2008755865848025215?s=20"
+      ]
     },
     "183a961613aa8182449e14bca71942c84d291980a1dbce07f84433a61bc18464": {
       "account_hash": "183a961613aa8182449e14bca71942c84d291980a1dbce07f84433a61bc18464",
@@ -3096,10 +3147,12 @@
       "status": "active",
       "adspower_profile_id": "kyowic7",
       "profile_number": 256,
-      "last_used": null,
-      "today_uses": 0,
-      "total_uses": 0,
-      "executed_links": []
+      "last_used": "2026-01-07T06:40:56.005569",
+      "today_uses": 1,
+      "total_uses": 1,
+      "executed_links": [
+        "https://x.com/megymin_xz/status/2008480448691740980"
+      ]
     },
     "6f0c62629cfee681cc0912488aaa167505ebffcf5476d3f24ffecd6fb8146523": {
       "account_hash": "6f0c62629cfee681cc0912488aaa167505ebffcf5476d3f24ffecd6fb8146523",
@@ -3107,10 +3160,12 @@
       "status": "active",
       "adspower_profile_id": "kyowic9",
       "profile_number": 257,
-      "last_used": null,
-      "today_uses": 0,
-      "total_uses": 0,
-      "executed_links": []
+      "last_used": "2026-01-07T06:31:50.421374",
+      "today_uses": 1,
+      "total_uses": 1,
+      "executed_links": [
+        "https://x.com/megymin_xz/status/2008755865848025215?s=20"
+      ]
     },
     "178678ad86cb22f21a743c6d1adf6654c08b6864f2d22ebfb17997a83292080f": {
       "account_hash": "178678ad86cb22f21a743c6d1adf6654c08b6864f2d22ebfb17997a83292080f",
@@ -3159,7 +3214,157 @@
   },
   "tasks": {},
   "executions": {},
-  "link_executions": {},
+  "link_executions": {
+    "f280ef68-76c": {
+      "id": "f280ef68-76c",
+      "link": "https://x.com/megymin_xz/status/2008480448691740980",
+      "actions": [
+        "view",
+        "like"
+      ],
+      "action_ratios": {
+        "view": 100,
+        "like": 40
+      },
+      "source": "telegram",
+      "source_chat_id": -1002823041965,
+      "source_message": "https://x.com/megymin_xz/status/2008480448691740980?s=20",
+      "preset_id": null,
+      "accounts_count": 80,
+      "accounts_mode": "random",
+      "delay_min": 5,
+      "delay_max": 30,
+      "status": "running",
+      "created_at": "2026-01-07T06:13:38.221843",
+      "started_at": "2026-01-07T06:13:39.195269",
+      "completed_at": null,
+      "executed_accounts": [
+        "b5227c379f447b08927d7edca9a350d16e9d90462c332ae0413258c9f6ae6b74",
+        "fb5286e30d36ae8e7d4b5cd3fc2f9858f27ec98aae9ad85a4e7e054ec5f8b2c1",
+        "21cfc94f69b6afcf8d78c9b6f77d9f7740eb19c2afdb823a7560319e9490c87c",
+        "8b3d48b8f44516c04851ab5d6a9aeeab4434bc63a4a81a764210eee3d2e012dc",
+        "1b95eee23a965461a0cbf17a41fffa54d1d7f5c3dafbf253626b5c8a385a31df",
+        "150458cc1bd7c8ec2345c14a0628ac3d955f2a5d85adf67ee7895469479d38cd",
+        "fbc118ae1f01ddb949404c78da4a8ffddf0286909edee9d2f1cc4bce7fdd47a5",
+        "ba6782a945c737b54e4bc52539203d28874120024212d4c592faa5d26fae18df",
+        "95ddaf4f9b11cb0ca424f41de8ed13aa2104c4e939a7a31d124cb642b85428a2",
+        "a94531f91e1d8ca2177096e4cf1157c318391f70e48348ba3d7254f5fdd658ab",
+        "090a1248a651292bb3fca5ebc7c8dc76f38c6641c7a2e0f42d8a716d3cf3b628",
+        "22e73b230c01866b297ba71b826ac78f1a13570c3920094bc55ffb513f59793c",
+        "d3543bbb8f9c01f422f58552faccfb7b821e3586d0344ba71206b87b5db37375",
+        "56681ce557120bbc06d59376960f720ae1f36ff50777706d28c45b8368f3a7fe",
+        "6bffb7f2c29e9a78990e302ce63f20c4130e2d9cfb7e709f9e038980d6bf45c2",
+        "1ffdc7b2a9c8dfda56b82fe7e1b900c85862a00b076ed8a68ddd76d8096a71f6",
+        "9090e5541887b4922549025b4fa1d1a031af100b24ed2b4dc3b1a6e626999d23",
+        "090ef0864039cbe64f512de5de630fbc56cc4fb89cb513d7d9e02cb35c1dec2d",
+        "b434b6daaaef686a9413f1569706439deb5ad5d23cf7422eae3e1187bbb84159",
+        "c596b04cacaab790497222afc0abd91acf572f2989233ed488e960a84bc953f6",
+        "fe9020e931df3548bf582f767c5968041ca3cf274afa952ccfad7e0f68726108",
+        "b3ee4e45e327b8630a3f117cebf33f40f3f455b9720c24159ab6df8911a2835c",
+        "34d4cb9b16b2b779a8b70471f0436759aaf31234f5d50cf3acf7e4f5ebf41d23",
+        "acbb8ccfaf2d36838d2abd342c00a9d9e6b806538732ff016f74c8d83cd98cf6",
+        "98d8c2fcaa3e31def00a5ac097bb7c8eda80506b4a0978bc608ef6cbc532a36b",
+        "c4d5ecd85c5e7869014c61b1a5c6227eeb24759ad6bc5bb2bab19108576159ec",
+        "572b79a7deab548e059ec59d43843ea011672b320a1b389dd4ef0a68aea0465b",
+        "66f25d8f6f5e59e87a5754da5cdcb6ebbfadbd37a12567ffa9a181e50fef466e",
+        "535f5ab73c3b43bd76a5d5f8d25bed0913b33aef31e6f1a44ca4e10583973256",
+        "06e33cade5c84311da0356b7fc0fd3d428bd756f87cf3be4aae9e1f09ee5ca9c"
+      ],
+      "failed_accounts": [],
+      "current_account": "06e33cade5c84311da0356b7fc0fd3d428bd756f87cf3be4aae9e1f09ee5ca9c",
+      "logs": [
+        "Started execution for https://x.com/megymin_xz/status/2008480448691740980",
+        "Processing account 1/80: @kaho0723xoxo",
+        "Processing account 2/80: @BaddyMan23",
+        "Processing account 3/80: @kazuki0208bbs1",
+        "Processing account 4/80: @ken1219_sekaowa",
+        "Processing account 5/80: @daniel10174",
+        "Processing account 6/80: @woxie228",
+        "Processing account 7/80: @sedakay30676384",
+        "Processing account 8/80: @anna000_bel",
+        "Processing account 9/80: @trill_boi_chyny",
+        "Processing account 10/80: @ymzkknt7777",
+        "Processing account 11/80: @jack58299087",
+        "Processing account 12/80: @SocialGoSupport",
+        "Processing account 13/80: @ToroMoroo",
+        "Processing account 14/80: @MartinukVitalik",
+        "Processing account 15/80: @edante70500",
+        "Processing account 16/80: @Alvees_07",
+        "Processing account 17/80: @SuperMarioBosss",
+        "Processing account 18/80: @panterblack99",
+        "Processing account 19/80: @EkhoRyantho_03",
+        "Processing account 20/80: @ositoteddyz",
+        "Processing account 21/80: @rio_elly",
+        "Processing account 22/80: @daniloocm",
+        "Processing account 23/80: @natapreilo",
+        "Processing account 24/80: @yezaokvisadik",
+        "Processing account 25/80: @hazemtaha734ya2",
+        "Processing account 26/80: @Kriptachka",
+        "Processing account 27/80: @megymin_xz",
+        "Processing account 28/80: @morgantanly0",
+        "Restored after restart - will resume",
+        "Started execution for https://x.com/megymin_xz/status/2008480448691740980",
+        "Processing account 28/107: @svin228695",
+        "Processing account 29/107: @Miko91miko",
+        "Processing account 30/107: @jagajagajagaida"
+      ],
+      "error": null,
+      "progress_message_id": 2489
+    },
+    "6eeca7d8-baa": {
+      "id": "6eeca7d8-baa",
+      "link": "https://x.com/megymin_xz/status/2008755865848025215?s=20",
+      "actions": [
+        "like"
+      ],
+      "action_ratios": {},
+      "source": "telegram",
+      "source_chat_id": null,
+      "source_message": null,
+      "preset_id": null,
+      "accounts_count": 100,
+      "accounts_mode": "random",
+      "delay_min": 5,
+      "delay_max": 30,
+      "status": "running",
+      "created_at": "2026-01-07T06:29:10.247843",
+      "started_at": "2026-01-07T06:29:10.538873",
+      "completed_at": null,
+      "executed_accounts": [
+        "98d8c2fcaa3e31def00a5ac097bb7c8eda80506b4a0978bc608ef6cbc532a36b",
+        "455debcdd3cf5e5086aae0354f59b330f00974b757ad417681298c1a28ca977f",
+        "6f0c62629cfee681cc0912488aaa167505ebffcf5476d3f24ffecd6fb8146523",
+        "01dc5bf2e2559bcc72053672955d8ae0b4c4b14963ed44de549777a3f460d8c1",
+        "b71f943bf0f2d65efb5ec066b29270664632697cfd2e73e9e33898c284e3ce0c",
+        "9a446a3d185b5960f6d0279640cc06a41ae8fcd6cbac0888d8e415ee34ccb31f",
+        "165e05bf04fda5003084ba257342cdc7a81a2bf81afc16c826e7713386a356da",
+        "47b27e49678634f79a166e15ba55d6e6d3aa66388051b2618bdef8513aa5b9bd",
+        "22e73b230c01866b297ba71b826ac78f1a13570c3920094bc55ffb513f59793c",
+        "cccda2013583711b9f78ec6c8d7e9f05012a1aafc8fe8727d013663a0a5533b5"
+      ],
+      "failed_accounts": [],
+      "current_account": "a94531f91e1d8ca2177096e4cf1157c318391f70e48348ba3d7254f5fdd658ab",
+      "logs": [
+        "Started execution for https://x.com/megymin_xz/status/2008755865848025215?s=20",
+        "Processing account 1/100: @hazemtaha734ya2",
+        "Processing account 2/100: @pro7ka",
+        "Processing account 3/100: @karasik7771",
+        "Processing account 4/100: @_naima95",
+        "Processing account 5/100: @nineteen_girl__",
+        "Processing account 6/100: @Amenouboy",
+        "Processing account 7/100: @RahmaniaPeby",
+        "Processing account 8/100: @anna000_bel",
+        "Restored after restart - will resume",
+        "Started execution for https://x.com/megymin_xz/status/2008755865848025215?s=20",
+        "Processing account 8/107: @M1towoxie",
+        "Processing account 9/107: @SocialGoSupport",
+        "Processing account 10/107: @PolyEsportsHub",
+        "Processing account 11/107: @ymzkknt7777"
+      ],
+      "error": null,
+      "progress_message_id": null
+    }
+  },
   "execution_settings": {
     "max_daily_uses_per_account": 15,
     "max_concurrent_browsers": 2,
@@ -3433,6 +3638,18 @@
         "https://x.com/megymin_xz/status/2002957660543692821"
       ],
       "thread_id": 1205
+    },
+    {
+      "message_id": 2488,
+      "chat_id": -1002823041965,
+      "chat_title": "Ambassadors - \u0425",
+      "sender_name": "pilkxz",
+      "text": "https://x.com/megymin_xz/status/2008480448691740980?s=20",
+      "date": "2026-01-07T04:13:38+00:00",
+      "x_links": [
+        "https://x.com/megymin_xz/status/2008480448691740980"
+      ],
+      "thread_id": 1205
     }
   ],
   "telegram_chats": {},
@@ -3460,9 +3677,9 @@
       "filter_from_users": [],
       "max_links_per_hour": 10,
       "max_links_per_day": 50,
-      "links_processed_today": 17,
-      "links_processed_total": 17,
-      "last_link_at": "2026-01-07T03:00:24.732581",
+      "links_processed_today": 18,
+      "links_processed_total": 18,
+      "last_link_at": "2026-01-07T06:13:38.234131",
       "last_reset_date": "2026-01-07",
       "error": null
     }
