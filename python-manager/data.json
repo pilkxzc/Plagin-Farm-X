@@ -28,13 +28,14 @@
       "status": "active",
       "adspower_profile_id": "kyowi38",
       "profile_number": 3,
-      "last_used": "2026-01-07T02:28:07.925611",
-      "today_uses": 3,
-      "total_uses": 3,
+      "last_used": "2026-01-07T03:00:50.311738",
+      "today_uses": 4,
+      "total_uses": 4,
       "executed_links": [
         "https://x.com/FrinandaShaumi/status/2008538891616161905",
         "https://x.com/megymin_xz/status/2008465612540928459",
-        "https://x.com/megymin_xz/status/2008126682386026643"
+        "https://x.com/megymin_xz/status/2008126682386026643",
+        "https://x.com/megymin_xz/status/2002957660543692821"
       ]
     },
     "95ddaf4f9b11cb0ca424f41de8ed13aa2104c4e939a7a31d124cb642b85428a2": {
@@ -67,11 +68,12 @@
       "status": "active",
       "adspower_profile_id": "kyowi3a",
       "profile_number": 5,
-      "last_used": "2026-01-07T02:06:25.883263",
-      "today_uses": 1,
-      "total_uses": 1,
+      "last_used": "2026-01-07T02:54:51.912915",
+      "today_uses": 2,
+      "total_uses": 2,
       "executed_links": [
-        "https://x.com/megymin_xz/status/2008465612540928459"
+        "https://x.com/megymin_xz/status/2008465612540928459",
+        "https://x.com/megymin_xz/status/2003639142023070177"
       ]
     },
     "6d342169fc22e5c90fe58b770c9ec291b167141e9acb4087cfc1f70088e7ea1e": {
@@ -295,11 +297,12 @@
       "status": "active",
       "adspower_profile_id": "kyowi42",
       "profile_number": 27,
-      "last_used": "2026-01-07T02:48:52.582718",
-      "today_uses": 1,
-      "total_uses": 1,
+      "last_used": "2026-01-07T02:54:02.018994",
+      "today_uses": 2,
+      "total_uses": 2,
       "executed_links": [
-        "https://x.com/megymin_xz/status/2003775344491245851"
+        "https://x.com/megymin_xz/status/2003775344491245851",
+        "https://x.com/megymin_xz/status/2003639142023070177"
       ]
     },
     "1b95eee23a965461a0cbf17a41fffa54d1d7f5c3dafbf253626b5c8a385a31df": {
@@ -757,11 +760,12 @@
       "status": "active",
       "adspower_profile_id": "kyowi5c",
       "profile_number": 61,
-      "last_used": "2026-01-07T02:16:32.325861",
-      "today_uses": 1,
-      "total_uses": 1,
+      "last_used": "2026-01-07T03:05:43.624483",
+      "today_uses": 2,
+      "total_uses": 2,
       "executed_links": [
-        "https://x.com/megymin_xz/status/2008126682386026643"
+        "https://x.com/megymin_xz/status/2008126682386026643",
+        "https://x.com/megymin_xz/status/2002957660543692821"
       ]
     },
     "dea453c05b7524ab5b600f14c936469f9791153f7b4a0dca708f1a8571b72b79": {
@@ -1407,11 +1411,12 @@
       "status": "active",
       "adspower_profile_id": "kyowi72",
       "profile_number": 112,
-      "last_used": "2026-01-07T02:28:50.523589",
-      "today_uses": 1,
-      "total_uses": 1,
+      "last_used": "2026-01-07T02:58:01.216215",
+      "today_uses": 2,
+      "total_uses": 2,
       "executed_links": [
-        "https://x.com/megymin_xz/status/2008126682386026643"
+        "https://x.com/megymin_xz/status/2008126682386026643",
+        "https://x.com/megymin_xz/status/2003121982767001916"
       ]
     },
     "3d299d34f8506bd4357d1b25638a60282abbc11700d8fa291ae09708a3c95da7": {
@@ -1960,7 +1965,49 @@
       "error": null
     }
   },
-  "link_executions": {},
+  "link_executions": {
+    "a12945b0-34d": {
+      "id": "a12945b0-34d",
+      "link": "https://x.com/megymin_xz/status/2002957660543692821",
+      "actions": [
+        "view",
+        "like"
+      ],
+      "action_ratios": {
+        "view": 100,
+        "like": 85
+      },
+      "source": "telegram",
+      "source_chat_id": -1002823041965,
+      "source_message": "https://x.com/megymin_xz/status/2002957660543692821?s=20",
+      "preset_id": null,
+      "accounts_count": 40,
+      "accounts_mode": "random",
+      "delay_min": 5,
+      "delay_max": 30,
+      "status": "running",
+      "created_at": "2026-01-07T03:00:24.709144",
+      "started_at": "2026-01-07T03:00:24.998917",
+      "completed_at": null,
+      "executed_accounts": [
+        "b5227c379f447b08927d7edca9a350d16e9d90462c332ae0413258c9f6ae6b74",
+        "5fd28dc512ad7d85f53ef397c3adf2d973bd688862aa91b9915b12451dde643d"
+      ],
+      "failed_accounts": [],
+      "current_account": "cccda2013583711b9f78ec6c8d7e9f05012a1aafc8fe8727d013663a0a5533b5",
+      "logs": [
+        "Started execution for https://x.com/megymin_xz/status/2002957660543692821",
+        "Processing account 1/40: @kaho0723xoxo",
+        "Processing account 2/40: @reggae21627913",
+        "Restored after restart - will resume",
+        "Started execution for https://x.com/megymin_xz/status/2002957660543692821",
+        "Processing account 2/41: @M1ster_Krabs",
+        "Processing account 3/41: @PolyEsportsHub"
+      ],
+      "error": null,
+      "progress_message_id": 2487
+    }
+  },
   "execution_settings": {
     "max_daily_uses_per_account": 10,
     "max_concurrent_browsers": 1,
@@ -2198,6 +2245,42 @@
         "https://x.com/Carra_Cedo/status/2008695647718035524"
       ],
       "thread_id": 1867
+    },
+    {
+      "message_id": 2482,
+      "chat_id": -1002823041965,
+      "chat_title": "Ambassadors - \u0425",
+      "sender_name": "pilkxz",
+      "text": "https://x.com/megymin_xz/status/2003639142023070177?s=20",
+      "date": "2026-01-07T00:53:34+00:00",
+      "x_links": [
+        "https://x.com/megymin_xz/status/2003639142023070177"
+      ],
+      "thread_id": 1205
+    },
+    {
+      "message_id": 2484,
+      "chat_id": -1002823041965,
+      "chat_title": "Ambassadors - \u0425",
+      "sender_name": "pilkxz",
+      "text": "https://x.com/megymin_xz/status/2003121982767001916?s=20",
+      "date": "2026-01-07T00:57:30+00:00",
+      "x_links": [
+        "https://x.com/megymin_xz/status/2003121982767001916"
+      ],
+      "thread_id": 1205
+    },
+    {
+      "message_id": 2486,
+      "chat_id": -1002823041965,
+      "chat_title": "Ambassadors - \u0425",
+      "sender_name": "pilkxz",
+      "text": "https://x.com/megymin_xz/status/2002957660543692821?s=20",
+      "date": "2026-01-07T01:00:25+00:00",
+      "x_links": [
+        "https://x.com/megymin_xz/status/2002957660543692821"
+      ],
+      "thread_id": 1205
     }
   ],
   "telegram_chats": {},
@@ -2225,9 +2308,9 @@
       "filter_from_users": [],
       "max_links_per_hour": 10,
       "max_links_per_day": 50,
-      "links_processed_today": 14,
-      "links_processed_total": 14,
-      "last_link_at": "2026-01-07T02:51:50.613920",
+      "links_processed_today": 17,
+      "links_processed_total": 17,
+      "last_link_at": "2026-01-07T03:00:24.732581",
       "last_reset_date": "2026-01-07",
       "error": null
     }

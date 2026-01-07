@@ -295,9 +295,6 @@ state = State()
 # Global GUI app reference for logging
 _gui_app = None
 
-# Global Telegram bot manager reference (set when bot starts)
-_tg_bot_manager = None
-
 # Active browsers tracker
 active_browsers: Dict[str, str] = {}  # account_hash -> adspower_profile_id
 
@@ -818,21 +815,8 @@ async def send_telegram_failure(execution: LinkExecution, error: str) -> None:
 
 
 async def send_telegram_progress(execution: LinkExecution, current: int, total: int) -> None:
-    """Send or update progress message in Telegram"""
-    global _tg_bot_manager
-    
-    logger.info(f"send_telegram_progress called: {current}/{total} for {execution.id}, msg_id={execution.progress_message_id}")
-    
-    if not _tg_bot_manager:
-        logger.warning("send_telegram_progress: no tg_bot_manager")
-        return
-    
-    if not _tg_bot_manager.is_running:
-        logger.warning("send_telegram_progress: bot not running")
-        return
-    
+    """Send progress update command via WebSocket to GUI which handles Telegram"""
     if not execution.source_chat_id:
-        logger.warning("send_telegram_progress: no source_chat_id")
         return
     
     success = len(execution.executed_accounts)
@@ -871,42 +855,35 @@ async def send_telegram_progress(execution: LinkExecution, current: int, total: 
         f"⏱ Залишилось: {remaining_str}"
     )
     
-    try:
-        # If we have a progress_message_id, edit the existing message
-        if execution.progress_message_id:
-            logger.info(f"Editing message {execution.progress_message_id} in chat {execution.source_chat_id}")
-            result = await _tg_bot_manager.edit_message(
-                execution.source_chat_id,
-                execution.progress_message_id,
-                message
-            )
-            logger.info(f"Edit result: {result}")
-        else:
-            logger.info(f"No progress_message_id, sending new message to chat {execution.source_chat_id}")
-            # Send new message and save its ID for future edits
-            msg_id = await _tg_bot_manager.send_reply(
-                execution.source_chat_id,
-                message
-            )
-            if msg_id:
-                # Update in state (not just local copy)
-                async with state.lock:
-                    if execution.id in state.link_executions:
-                        state.link_executions[execution.id].progress_message_id = msg_id
-                        state._save()
-                logger.info(f"Saved new progress message ID {msg_id} for {execution.id}")
-    except Exception as e:
-        logger.warning(f"Failed to send/edit TG progress: {e}")
-    except Exception as e:
-        logger.warning(f"Failed to send/edit TG progress: {e}")
+    # Send command via WebSocket to GUI
+    command = {
+        "type": "telegram_progress",
+        "execution_id": execution.id,
+        "chat_id": execution.source_chat_id,
+        "message_id": execution.progress_message_id,
+        "message": message
+    }
+    
+    # Send to all connected log clients (GUI)
+    disconnected = []
+    for client in state.log_clients:
+        try:
+            await client.send_json(command)
+            logger.info(f"Sent progress command to GUI for {execution.id}")
+        except Exception as e:
+            logger.warning(f"Failed to send progress to client: {e}")
+            disconnected.append(client)
+    
+    # Clean up disconnected clients
+    for client in disconnected:
+        try:
+            state.log_clients.remove(client)
+        except ValueError:
+            pass
 
 
 async def send_telegram_resume(execution: LinkExecution) -> None:
-    """Send message that execution is resuming after restart"""
-    global _gui_app
-    if not _gui_app or not _gui_app.tg_bot_manager:
-        return
-    
+    """Send message that execution is resuming after restart via WebSocket to GUI"""
     if not execution.source_chat_id:
         return
     
@@ -925,27 +902,20 @@ async def send_telegram_resume(execution: LinkExecution) -> None:
         f"⏳ Залишилось: {remaining} акаунтів"
     )
     
-    try:
-        if execution.progress_message_id:
-            # Edit existing message
-            await _gui_app.tg_bot_manager.edit_message(
-                execution.source_chat_id,
-                execution.progress_message_id,
-                message
-            )
-        else:
-            # Send new message
-            msg_id = await _gui_app.tg_bot_manager.send_reply(
-                execution.source_chat_id,
-                message
-            )
-            if msg_id:
-                async with state.lock:
-                    if execution.id in state.link_executions:
-                        state.link_executions[execution.id].progress_message_id = msg_id
-                        state._save()
-    except Exception as e:
-        logger.warning(f"Failed to send resume message: {e}")
+    # Send command via WebSocket to GUI
+    command = {
+        "type": "telegram_progress",
+        "execution_id": execution.id,
+        "chat_id": execution.source_chat_id,
+        "message_id": execution.progress_message_id,
+        "message": message
+    }
+    
+    for client in state.log_clients:
+        try:
+            await client.send_json(command)
+        except Exception as e:
+            logger.warning(f"Failed to send resume to client: {e}")
 
 
 async def link_execution_dispatcher() -> None:
@@ -3054,8 +3024,13 @@ class GuiApp:
                         msg = await ws.recv()
                         try:
                             data = json.loads(msg)
-                            if isinstance(data, dict) and data.get("type") == "log":
-                                self._console_log(data.get("message", ""))
+                            if isinstance(data, dict):
+                                msg_type = data.get("type")
+                                if msg_type == "log":
+                                    self._console_log(data.get("message", ""))
+                                elif msg_type == "telegram_progress":
+                                    # Handle Telegram progress update from server
+                                    self._handle_telegram_progress(data)
                         except Exception:
                             # fallback: raw text
                             self._console_log(str(msg))
@@ -3068,6 +3043,60 @@ class GuiApp:
                     time.sleep(2)
 
         threading.Thread(target=run_ws, daemon=True).start()
+    
+    def _handle_telegram_progress(self, data: dict) -> None:
+        """Handle telegram_progress command from server - send/edit message in Telegram"""
+        if not self.tg_bot_manager or not self.tg_bot_manager.is_running:
+            return
+        
+        chat_id = data.get("chat_id")
+        message_id = data.get("message_id")
+        message = data.get("message")
+        execution_id = data.get("execution_id")
+        
+        if not chat_id or not message:
+            return
+        
+        def do_telegram_update():
+            import asyncio
+            try:
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                
+                if message_id:
+                    # Edit existing message
+                    result = loop.run_until_complete(
+                        self.tg_bot_manager.edit_message(chat_id, message_id, message)
+                    )
+                    if result:
+                        self._log(f"📊 Progress updated for {execution_id[:8]}")
+                else:
+                    # Send new message and save ID
+                    new_msg_id = loop.run_until_complete(
+                        self.tg_bot_manager.send_reply(chat_id, message)
+                    )
+                    if new_msg_id and execution_id:
+                        # Save progress_message_id via API
+                        self._save_progress_message_id(execution_id, new_msg_id)
+                        self._log(f"📊 Progress message sent for {execution_id[:8]}")
+            except Exception as e:
+                self._log(f"TG progress error: {e}")
+        
+        # Run in background thread to not block
+        threading.Thread(target=do_telegram_update, daemon=True).start()
+    
+    def _save_progress_message_id(self, execution_id: str, message_id: int) -> None:
+        """Save progress_message_id via API"""
+        try:
+            resp = requests.patch(
+                f"http://localhost:8000/api/link-executions/{execution_id}/progress-message",
+                json={"progress_message_id": message_id},
+                timeout=5
+            )
+            if resp.ok:
+                self._log(f"Saved progress message ID {message_id} for execution {execution_id[:8]}")
+        except Exception as e:
+            self._log(f"Failed to save progress message ID: {e}")
     
     def _copy_console(self) -> None:
         """Copy all console text to clipboard"""
@@ -3693,10 +3722,6 @@ class GuiApp:
                 asyncio.set_event_loop(loop)
                 
                 self.tg_bot_manager = get_bot_manager()
-                
-                # Set global reference for progress updates from execution thread
-                global _tg_bot_manager
-                _tg_bot_manager = self.tg_bot_manager
                 
                 # Set callbacks
                 self.tg_bot_manager.on_new_message = self._tg_on_new_message
