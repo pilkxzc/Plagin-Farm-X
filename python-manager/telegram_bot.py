@@ -605,23 +605,35 @@ class TelegramBotManager:
         
         try:
             # Wait a bit for GUI to check and potentially create execution
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(1.5)
             
             # Check if chat has active monitor settings
-            has_active_monitor = False
-            try:
-                resp = requests.get(f"{self.api_url}/api/chat-monitor/{chat_id}", timeout=2)
-                if resp.ok:
-                    data = resp.json()
-                    if data and isinstance(data, dict) and data.get("chat_id"):
-                        has_active_monitor = data.get("enabled", False)
-            except Exception as e:
-                logger.warning(f"Failed to check monitor settings: {e}")
+            # Use longer timeout and retry logic
+            has_active_monitor = None  # None = unknown (request failed)
+            
+            for attempt in range(3):
+                try:
+                    resp = requests.get(f"{self.api_url}/api/chat-monitor/{chat_id}", timeout=10)
+                    if resp.ok:
+                        data = resp.json()
+                        if data and isinstance(data, dict) and data.get("chat_id"):
+                            has_active_monitor = data.get("enabled", False)
+                        else:
+                            has_active_monitor = False
+                        break  # Success, exit retry loop
+                except Exception as e:
+                    logger.warning(f"Attempt {attempt + 1}/3 failed to check monitor settings: {e}")
+                    if attempt < 2:
+                        await asyncio.sleep(1)  # Wait before retry
+            
+            # If request failed (None), assume monitoring is active and don't send message
+            # This prevents false "not configured" messages when server is busy
+            if has_active_monitor is None:
+                logger.info(f"Could not check monitor settings for chat {chat_id}, assuming active")
+                return
             
             # If chat has active monitoring, GUI will send its own message with progress
-            # We only send acknowledgment if NOT monitored
             if has_active_monitor:
-                # Don't send anything - GUI handles this with progress tracking
                 logger.info(f"Link in monitored chat {chat_id}, GUI will handle response")
                 return
             

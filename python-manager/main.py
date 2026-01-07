@@ -623,10 +623,9 @@ async def execute_link_actions(execution_id: str) -> None:
                     delay = random.randint(settings.delay_between_accounts_min, settings.delay_between_accounts_max)
                     await broadcast_log(f"  ⏳ Waiting {delay}s before next account...")
                     
-                    # Send progress update to Telegram every 3 accounts or on last one
+                    # Send progress update to Telegram (edit progress message)
                     if execution.source == "telegram" and execution.source_chat_id:
-                        if idx % 3 == 0 or idx == len(accounts):
-                            await send_telegram_progress(execution, idx, len(accounts))
+                        await send_telegram_progress(execution, idx, len(accounts))
                     
                     await asyncio.sleep(delay)
         
@@ -658,9 +657,12 @@ async def execute_link_actions(execution_id: str) -> None:
 
 
 async def send_telegram_completion(execution: LinkExecution) -> None:
-    """Send completion notification to Telegram"""
+    """Send completion notification to Telegram (edit progress message)"""
     global _gui_app
     if not _gui_app or not _gui_app.tg_bot_manager:
+        return
+    
+    if not execution.source_chat_id:
         return
     
     success = len(execution.executed_accounts)
@@ -681,6 +683,9 @@ async def send_telegram_completion(execution: LinkExecution) -> None:
     # Build message
     link_short = execution.link.split("/")[-1][:20] if "/" in execution.link else execution.link[:30]
     
+    # Progress bar (100%)
+    bar = "▓" * 10
+    
     if failed == 0:
         emoji = "✅"
         status = "Успішно виконано"
@@ -694,54 +699,90 @@ async def send_telegram_completion(execution: LinkExecution) -> None:
     message = (
         f"{emoji} *{status}*\n\n"
         f"📎 `{link_short}...`\n"
-        f"👥 Акаунтів: {success}/{total}\n"
-        f"⏱ Час: {duration_str}\n"
-        f"🔖 ID: `{execution.id[:8]}`"
+        f"[{bar}] 100%\n"
+        f"👥 {success}/{total} акаунтів\n"
+        f"✅ {success} | ❌ {failed}\n"
+        f"⏱ Час: {duration_str}"
     )
     
     try:
-        await _gui_app.tg_bot_manager.send_reply(
-            execution.source_chat_id,
-            message
-        )
+        # Edit the progress message if we have one
+        if execution.progress_message_id:
+            await _gui_app.tg_bot_manager.edit_message(
+                execution.source_chat_id,
+                execution.progress_message_id,
+                message
+            )
+        else:
+            # Fallback: send new message
+            await _gui_app.tg_bot_manager.send_reply(
+                execution.source_chat_id,
+                message
+            )
     except Exception as e:
         logger.warning(f"Failed to send TG completion: {e}")
 
 
 async def send_telegram_failure(execution: LinkExecution, error: str) -> None:
-    """Send failure notification to Telegram"""
+    """Send failure notification to Telegram (edit progress message)"""
     global _gui_app
     if not _gui_app or not _gui_app.tg_bot_manager:
         return
     
+    if not execution.source_chat_id:
+        return
+    
     link_short = execution.link.split("/")[-1][:20] if "/" in execution.link else execution.link[:30]
+    
+    success = len(execution.executed_accounts)
+    failed = len(execution.failed_accounts)
+    total = success + failed if (success + failed) > 0 else execution.accounts_count
+    
+    # Show partial progress if any
+    progress_pct = int((success + failed) / total * 100) if total > 0 else 0
+    filled = int(progress_pct / 10)
+    bar = "▓" * filled + "░" * (10 - filled)
     
     message = (
         f"❌ *Помилка виконання*\n\n"
         f"📎 `{link_short}...`\n"
-        f"⚠️ {error[:100]}\n"
-        f"🔖 ID: `{execution.id[:8]}`"
+        f"[{bar}] {progress_pct}%\n"
+        f"👥 {success + failed}/{total} акаунтів\n"
+        f"✅ {success} | ❌ {failed}\n"
+        f"⚠️ {error[:100]}"
     )
     
     try:
-        await _gui_app.tg_bot_manager.send_reply(
-            execution.source_chat_id,
-            message
-        )
+        # Edit the progress message if we have one
+        if execution.progress_message_id:
+            await _gui_app.tg_bot_manager.edit_message(
+                execution.source_chat_id,
+                execution.progress_message_id,
+                message
+            )
+        else:
+            await _gui_app.tg_bot_manager.send_reply(
+                execution.source_chat_id,
+                message
+            )
     except Exception as e:
         logger.warning(f"Failed to send TG failure: {e}")
 
 
 async def send_telegram_progress(execution: LinkExecution, current: int, total: int) -> None:
-    """Send progress update to Telegram"""
+    """Send or update progress message in Telegram"""
     global _gui_app
     if not _gui_app or not _gui_app.tg_bot_manager:
+        return
+    
+    if not execution.source_chat_id:
         return
     
     success = len(execution.executed_accounts)
     failed = len(execution.failed_accounts)
     
     # Calculate remaining time
+    remaining_str = "розраховується..."
     if execution.started_at:
         try:
             start_dt = datetime.fromisoformat(execution.started_at)
@@ -755,8 +796,6 @@ async def send_telegram_progress(execution: LinkExecution, current: int, total: 
                 remaining_str = "розраховується..."
         except:
             remaining_str = "N/A"
-    else:
-        remaining_str = "N/A"
     
     # Progress bar
     progress_pct = int((current / total) * 100)
@@ -775,12 +814,24 @@ async def send_telegram_progress(execution: LinkExecution, current: int, total: 
     )
     
     try:
-        await _gui_app.tg_bot_manager.send_reply(
-            execution.source_chat_id,
-            message
-        )
+        # If we have a progress_message_id, edit the existing message
+        if execution.progress_message_id:
+            await _gui_app.tg_bot_manager.edit_message(
+                execution.source_chat_id,
+                execution.progress_message_id,
+                message
+            )
+        else:
+            # Send new message and save its ID for future edits
+            msg_id = await _gui_app.tg_bot_manager.send_reply(
+                execution.source_chat_id,
+                message
+            )
+            if msg_id:
+                execution.progress_message_id = msg_id
+                state._save()
     except Exception as e:
-        logger.warning(f"Failed to send TG progress: {e}")
+        logger.warning(f"Failed to send/edit TG progress: {e}")
 
 
 async def link_execution_dispatcher() -> None:
@@ -1562,6 +1613,20 @@ async def get_link_execution(exec_id: str):
     """Get a specific link execution"""
     if exec_id in state.link_executions:
         return state.link_executions[exec_id]
+    return {"error": "not found"}
+
+
+@app.patch("/api/link-executions/{exec_id}/progress-message")
+async def patch_link_execution_progress_message(exec_id: str, payload: dict):
+    """Update progress_message_id for a link execution"""
+    async with state.lock:
+        if exec_id in state.link_executions:
+            le = state.link_executions[exec_id]
+            pmid = payload.get("progress_message_id")
+            if pmid:
+                le.progress_message_id = pmid
+                state._save()
+                return {"ok": True}
     return {"error": "not found"}
 
 
@@ -3711,11 +3776,22 @@ class GuiApp:
         # Check if we have monitor settings for this chat
         def job():
             try:
-                resp = requests.get(f"{self.server_url.get()}/api/chat-monitor/{chat_id}", timeout=5)
-                if not resp.ok or not resp.json():
-                    return  # No settings for this chat
+                # Use longer timeout and retry logic for busy server
+                settings = None
+                for attempt in range(3):
+                    try:
+                        resp = requests.get(f"{self.server_url.get()}/api/chat-monitor/{chat_id}", timeout=15)
+                        if resp.ok and resp.json():
+                            settings = resp.json()
+                            break
+                    except Exception as e:
+                        self._log(f"ERR GET /api/chat-monitor (attempt {attempt + 1}/3): {e}")
+                        if attempt < 2:
+                            import time
+                            time.sleep(2)
                 
-                settings = resp.json()
+                if not settings:
+                    return  # No settings for this chat
                 
                 # Check if enabled
                 if not settings.get("enabled", False):
