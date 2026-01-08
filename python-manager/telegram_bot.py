@@ -36,6 +36,7 @@ class TelegramMessage:
     text: str
     date: datetime
     x_links: List[str] = field(default_factory=list)
+    link_ratios: Dict[str, Dict[str, int]] = field(default_factory=dict)  # URL -> {action: ratio%}
     thread_id: Optional[int] = None  # For topic/thread filtering
     
     def to_dict(self) -> Dict[str, Any]:
@@ -47,7 +48,8 @@ class TelegramMessage:
             "text": self.text,
             "date": self.date.isoformat() if self.date else None,
             "x_links": self.x_links,
-            "thread_id": self.thread_id
+            "thread_id": self.thread_id,
+            "link_ratios": self.link_ratios
         }
 
 
@@ -115,6 +117,65 @@ class TelegramBotManager:
         
         # Load history on init
         self._load_history()
+    
+    def extract_link_with_ratios(self, text: str) -> List[Dict[str, Any]]:
+        """
+        Extract X.com links with optional ratio prefixes.
+        Format: likes:views:retweets:comments URL
+        Example: 20:80:0:0 https://x.com/user/status/123
+        
+        Returns: List of dicts with 'url' and 'ratios' keys
+        """
+        if not text:
+            return []
+        
+        results = []
+        
+        # Pattern for ratios + URL: "number:number:number:number URL"
+        ratio_pattern = r'(\d+):(\d+):(\d+):(\d+)\s*(https?://(?:twitter\.com|x\.com)/\S+)'
+        
+        # Find all ratio + URL combinations
+        ratio_matches = re.findall(ratio_pattern, text, re.IGNORECASE)
+        processed_urls = set()
+        
+        for match in ratio_matches:
+            like_ratio = int(match[0])
+            view_ratio = int(match[1])
+            retweet_ratio = int(match[2])
+            comment_ratio = int(match[3])
+            url = match[4]
+            
+            # Clean URL (remove trailing punctuation)
+            url = re.sub(r'[.,!?;]+$', '', url)
+            
+            ratios = {}
+            if view_ratio > 0:
+                ratios['view'] = view_ratio
+            if like_ratio > 0:
+                ratios['like'] = like_ratio
+            if retweet_ratio > 0:
+                ratios['retweet'] = retweet_ratio
+            if comment_ratio > 0:
+                ratios['comment'] = comment_ratio
+            
+            results.append({
+                'url': url,
+                'ratios': ratios
+            })
+            processed_urls.add(url)
+            
+            logger.info(f"📊 Parsed ratios for {url}: like={like_ratio}%, view={view_ratio}%, retweet={retweet_ratio}%, comment={comment_ratio}%")
+        
+        # Also find regular URLs without ratios
+        regular_links = self.extract_x_links(text)
+        for url in regular_links:
+            if url not in processed_urls:
+                results.append({
+                    'url': url,
+                    'ratios': {}  # No ratios = 100% for all actions
+                })
+        
+        return results
         
     def extract_x_links(self, text: str) -> List[str]:
         """Extract X.com/Twitter links from text"""
@@ -571,9 +632,12 @@ class TelegramBotManager:
             elif active_thread is not None:
                 logger.info(f"✓ Message from active thread {thread_id}")
         
-        # Extract X.com links
+        # Extract X.com links with ratios
         text = message.text or ""
-        x_links = self.extract_x_links(text)
+        links_with_ratios = self.extract_link_with_ratios(text)
+        
+        # Legacy format for backward compatibility
+        x_links = [item['url'] for item in links_with_ratios]
         
         # Log link detection with thread info
         if x_links:
@@ -587,6 +651,11 @@ class TelegramBotManager:
         elif message.sender_chat:
             sender_name = message.sender_chat.title or "Channel"
         
+        # Build ratios dict: {url: {action: ratio}}
+        link_ratios = {}
+        for item in links_with_ratios:
+            link_ratios[item['url']] = item['ratios']
+        
         tg_message = TelegramMessage(
             message_id=message.message_id,
             chat_id=chat.id,
@@ -595,7 +664,8 @@ class TelegramBotManager:
             text=text,
             date=message.date,
             x_links=x_links,
-            thread_id=thread_id
+            thread_id=thread_id,
+            link_ratios=link_ratios
         )
         
         # Store message

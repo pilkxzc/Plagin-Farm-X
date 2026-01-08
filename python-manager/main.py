@@ -4392,10 +4392,18 @@ class GuiApp:
                 for link in message.x_links:
                     self._log(f"🤖 Auto-executing from chat {message.chat_title}: {link}")
                     
+                    # Get ratios from message if provided (format: "20:80:0:0 https://x.com/...")
+                    link_ratios = getattr(message, 'link_ratios', {})
+                    action_ratios = link_ratios.get(link, {}) if link_ratios else {}
+                    
+                    # If no custom ratios, use monitor settings
+                    if not action_ratios:
+                        action_ratios = settings.get("action_ratios", {})
+                    
                     payload = {
                         "link": link,
                         "actions": settings.get("actions", ["like"]),
-                        "action_ratios": settings.get("action_ratios", {}),
+                        "action_ratios": action_ratios,
                         "accounts_count": settings.get("accounts_count", 5),
                         "accounts_mode": settings.get("accounts_mode", "random"),
                         "delay_min": settings.get("delay_min", 5),
