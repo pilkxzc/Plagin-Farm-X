@@ -689,6 +689,16 @@ class AdsPowerClient:
                     except Exception:
                         return True
 
+                # Save original proxy config before any modifications
+                original_proxy_config = None
+                try:
+                    profile_data = self.get_profile(user_id)
+                    if profile_data and 'user_proxy_config' in profile_data:
+                        original_proxy_config = profile_data['user_proxy_config'].copy()
+                        logger.debug(f"[Selenium] Saved original proxy config for profile {user_id}")
+                except Exception as e:
+                    logger.debug(f"[Selenium] Could not save original proxy config: {e}")
+
                 def disable_proxy_and_restart():
                     """Disable proxy via AdsPower API and restart browser - returns new start data or None"""
                     try:
@@ -707,6 +717,17 @@ class AdsPowerClient:
                     except Exception as e:
                         logger.debug(f"[Selenium] Failed to disable proxy and restart: {e}")
                         return None
+                
+                def restore_original_proxy():
+                    """Restore original proxy configuration"""
+                    if original_proxy_config:
+                        try:
+                            self.update_profile(user_id, user_proxy_config=original_proxy_config)
+                            logger.info(f"[Selenium] Restored original proxy for profile {user_id}")
+                            return True
+                        except Exception as e:
+                            logger.warning(f"[Selenium] Failed to restore original proxy: {e}")
+                    return False
 
                 def disable_proxy_for_profile():
                     """Try to disable proxy via AdsPower API"""
@@ -876,6 +897,7 @@ class AdsPowerClient:
                             pass
                         self.stop_profile(user_id)
                         time.sleep(3)  # Wait longer for browser to fully close
+                        # Note: NOT restoring proxy here because proxy was bad
                         return "__PROXY_DISABLED__"
                     logger.warning(f"[Selenium] Could not find @handle. Page text: {page_text[:500]}")
                 except Exception:
@@ -887,8 +909,12 @@ class AdsPowerClient:
                 logger.warning(f"[Selenium] Driver error: {driver_err}")
                 return None
             finally:
-                # Don't quit - leave browser open for user
-                pass
+                # Restore original proxy before leaving (if function succeeded)
+                # This ensures proxy is back for next run
+                try:
+                    restore_original_proxy()
+                except Exception as restore_err:
+                    logger.debug(f"[Selenium] Could not restore proxy in finally: {restore_err}")
         except Exception as e:
             import traceback
             logger.warning(f"[Selenium] Extraction error for {user_id}: {e}")

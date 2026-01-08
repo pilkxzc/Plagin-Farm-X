@@ -110,6 +110,9 @@ class TelegramBotManager:
         # Monitored chat IDs (empty = all)
         self.monitored_chat_ids: List[int] = []
         
+        # Active thread ID per chat (where /ping was called)
+        self.active_thread_ids: Dict[int, Optional[int]] = {}
+        
         # Load history on init
         self._load_history()
         
@@ -300,6 +303,12 @@ class TelegramBotManager:
             self.application.add_handler(
                 CommandHandler("ping", self._handle_ping)
             )
+            self.application.add_handler(
+                CommandHandler("reset", self._handle_reset_thread)
+            )
+            self.application.add_handler(
+                CommandHandler("status", self._handle_status)
+            )
             
             # Initialize and start application
             await self.application.initialize()
@@ -355,7 +364,9 @@ class TelegramBotManager:
             "👋 Привіт! Я бот для моніторингу X.com посилань.\n\n"
             "📌 Додайте мене в групу або канал, щоб я міг відстежувати посилання.\n\n"
             "Команди:\n"
-            "/ping - Дізнатись ID чату\n"
+            "/ping - Встановити активну гілку для парсингу\n"
+            "/status - Перевірити поточні налаштування\n"
+            "/reset - Скинути фільтр гілки\n"
             "/chats - Список чатів де я є\n"
             "/help - Допомога"
         )
@@ -365,9 +376,17 @@ class TelegramBotManager:
         await update.message.reply_text(
             "🔍 Я автоматично знаходжу посилання на X.com/Twitter у повідомленнях.\n\n"
             "📋 Команди:\n"
-            "/ping - Показати ID поточного чату\n"
+            "/ping - Встановити активну гілку (topic/thread) для парсингу посилань\n"
+            "/status - Показати поточний статус фільтрації і активну гілку\n"
+            "/reset - Скинути фільтр гілки і парсити з усіх гілок\n"
             "/chats - Список всіх відомих чатів\n"
             "/help - Ця допомога\n\n"
+            "🧵 **Робота з гілками (topics):**\n"
+            "• Напишіть `/ping` в потрібній гілці\n"
+            "• Бот запам'ятає цю гілку\n"
+            "• Тепер він буде парсити посилання ТІЛЬКИ з цієї гілки\n"
+            "• Використайте `/status` щоб перевірити яка гілка активна\n"
+            "• Щоб парсити з усіх гілок - напишіть `/reset`\n\n"
             "⚙️ Як налаштувати:\n"
             "1. Додайте мене в групу/канал як адміністратора\n"
             "2. Вимкніть Privacy Mode (Settings → Bot Settings)\n"
@@ -398,6 +417,12 @@ class TelegramBotManager:
         chat_type = chat.type
         chat_title = chat.title or chat.first_name or f"Chat {chat.id}"
         
+        # Get thread ID if this is in a topic/thread
+        thread_id = getattr(message, 'message_thread_id', None)
+        
+        # Store active thread for this chat
+        self.active_thread_ids[chat.id] = thread_id
+        
         # Update chat info
         if chat.id not in self.chats:
             self.chats[chat.id] = ChatInfo(
@@ -415,6 +440,14 @@ class TelegramBotManager:
             f"• Тип: {chat_type}\n"
         )
         
+        if thread_id:
+            response += f"• Thread ID: `{thread_id}`\n"
+            response += f"\n🧵 **Активна гілка встановлена!**\n"
+            response += f"Бот тепер буде парсити посилання тільки з цієї гілки.\n"
+        else:
+            response += f"\n💬 **Звичайний чат (без гілок)**\n"
+            response += f"Бот буде парсити всі посилання в цьому чаті.\n"
+        
         if message.from_user:
             user = message.from_user
             response += (
@@ -428,6 +461,78 @@ class TelegramBotManager:
             f"\n💡 Використовуйте Chat ID `{chat.id}` в налаштуваннях GUI "
             f"для моніторингу цього чату."
         )
+        
+        logger.info(f"Ping from chat {chat.id}, thread {thread_id} - Active thread set")
+        
+        await message.reply_text(response, parse_mode="Markdown")
+    
+    async def _handle_reset_thread(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Handle /reset command - reset active thread filter"""
+        message = update.message or update.channel_post
+        if not message:
+            return
+        
+        chat = message.chat
+        
+        # Check if there was an active thread
+        had_active_thread = chat.id in self.active_thread_ids and self.active_thread_ids[chat.id] is not None
+        
+        # Remove active thread filter for this chat
+        if chat.id in self.active_thread_ids:
+            del self.active_thread_ids[chat.id]
+        
+        response = "🔄 **Фільтр гілки скинуто!**\n\n"
+        
+        if had_active_thread:
+            response += "Бот тепер буде парсити посилання з усіх гілок цього чату.\n"
+        else:
+            response += "Фільтр гілки не був активний.\n"
+        
+        response += "\n💡 Використайте `/ping` в потрібній гілці щоб встановити новий фільтр."
+        
+        logger.info(f"Thread filter reset for chat {chat.id}")
+        
+        await message.reply_text(response, parse_mode="Markdown")
+    
+    async def _handle_status(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Handle /status command - show current thread filter status"""
+        message = update.message or update.channel_post
+        if not message:
+            return
+        
+        chat = message.chat
+        thread_id = getattr(message, 'message_thread_id', None)
+        
+        response = "📊 **Статус фільтрації**\n\n"
+        response += f"📍 **Поточний чат:**\n"
+        response += f"• ID: `{chat.id}`\n"
+        response += f"• Тип: {chat.type}\n"
+        
+        if thread_id:
+            response += f"• Ви в гілці: `{thread_id}`\n"
+        else:
+            response += f"• Ви в основному чаті (без гілки)\n"
+        
+        response += f"\n🧵 **Активний фільтр:**\n"
+        
+        if chat.id in self.active_thread_ids:
+            active_thread = self.active_thread_ids[chat.id]
+            if active_thread is not None:
+                if active_thread == thread_id:
+                    response += f"✅ Активна гілка: `{active_thread}` (це поточна гілка!)\n"
+                else:
+                    response += f"⚠️ Активна гілка: `{active_thread}` (ви в іншій гілці!)\n"
+                response += f"\n💡 Бот парсить посилання ТІЛЬКИ з гілки `{active_thread}`\n"
+            else:
+                response += f"ℹ️ Фільтр не встановлено\n"
+                response += f"\n💡 Бот парсить посилання з усіх гілок\n"
+        else:
+            response += f"ℹ️ Фільтр не встановлено\n"
+            response += f"\n💡 Бот парсить посилання з усіх гілок\n"
+        
+        response += f"\n**Команди:**\n"
+        response += f"• `/ping` - встановити цю гілку активною\n"
+        response += f"• `/reset` - скинути фільтр\n"
         
         await message.reply_text(response, parse_mode="Markdown")
     
@@ -453,9 +558,27 @@ class TelegramBotManager:
         if self.monitored_chat_ids and chat.id not in self.monitored_chat_ids:
             return
         
+        # Get thread ID if this is a topic/reply message
+        thread_id = getattr(message, 'message_thread_id', None)
+        
+        # Check if this chat has an active thread set (from /ping)
+        if chat.id in self.active_thread_ids:
+            active_thread = self.active_thread_ids[chat.id]
+            # If active thread is set and current message is NOT from that thread, skip
+            if active_thread is not None and thread_id != active_thread:
+                logger.info(f"⏭ Skipping message from thread {thread_id} (not active thread {active_thread})")
+                return
+            elif active_thread is not None:
+                logger.info(f"✓ Message from active thread {thread_id}")
+        
         # Extract X.com links
         text = message.text or ""
         x_links = self.extract_x_links(text)
+        
+        # Log link detection with thread info
+        if x_links:
+            thread_info = f" (thread {thread_id})" if thread_id else " (main chat)"
+            logger.info(f"🔗 Found {len(x_links)} links in chat {chat.id}{thread_info}")
         
         # Create message object
         sender_name = ""
@@ -463,9 +586,6 @@ class TelegramBotManager:
             sender_name = message.from_user.full_name or message.from_user.username or "Unknown"
         elif message.sender_chat:
             sender_name = message.sender_chat.title or "Channel"
-        
-        # Get thread ID if this is a topic/reply message
-        thread_id = getattr(message, 'message_thread_id', None)
         
         tg_message = TelegramMessage(
             message_id=message.message_id,
@@ -502,13 +622,28 @@ class TelegramBotManager:
         if not message:
             return
         
+        # Get chat and thread info
+        chat = message.chat
+        thread_id = getattr(message, 'message_thread_id', None)
+        
+        # Check if we should monitor this chat
+        if self.monitored_chat_ids and chat.id not in self.monitored_chat_ids:
+            return
+        
+        # Check if this chat has an active thread set (from /ping)
+        if chat.id in self.active_thread_ids:
+            active_thread = self.active_thread_ids[chat.id]
+            # If active thread is set and current message is NOT from that thread, skip
+            if active_thread is not None and thread_id != active_thread:
+                logger.debug(f"Skipping media from thread {thread_id}, active thread is {active_thread}")
+                return
+        
         # Check caption for links
         caption = message.caption or ""
         if caption:
             x_links = self.extract_x_links(caption)
             if x_links:
                 # Update chat info
-                chat = message.chat
                 is_new_chat = chat.id not in self.chats
                 if is_new_chat:
                     self.chats[chat.id] = ChatInfo(
