@@ -235,6 +235,13 @@ class State:
         # Chat monitoring settings (auto-execute on new X.com links)
         self.chat_monitor_settings: Dict[int, ChatMonitorSettings] = {}
         
+        # Async save optimization: debounce saves to prevent UI blocking
+        self._save_pending = False
+        self._save_lock = threading.Lock()
+        self._save_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="state_save")
+        self._last_save_time = 0
+        self._save_debounce_ms = 500  # Min time between saves (ms)
+        
         self._load()
 
     def _load(self) -> None:
@@ -276,26 +283,56 @@ class State:
         except Exception as e:
             print(f"Failed to load state: {e}")
 
-    def _save(self) -> None:
-        data = {
-            "accounts": {h: acc.model_dump() for h, acc in self.accounts.items()},
-            "tasks": {tid: t.model_dump() for tid, t in self.tasks.items()},
-            "executions": {eid: ex.model_dump() for eid, ex in self.executions.items()},
-            "link_executions": {lid: le.model_dump() for lid, le in self.link_executions.items()},
-            "execution_settings": self.execution_settings.model_dump(),
-            "telegram_messages": self.telegram_messages[-1000:],  # Keep last 1000 messages
-            "telegram_chats": {str(k): v for k, v in self.telegram_chats.items()},
-            "chat_monitor_settings": {str(k): v.model_dump() for k, v in self.chat_monitor_settings.items()},
-            "presets": {},  # Will be saved by presets code
-        }
-        # Preserve existing presets
-        if DATA_FILE.exists():
-            try:
-                existing = json.loads(DATA_FILE.read_text(encoding="utf-8"))
-                data["presets"] = existing.get("presets", {})
-            except:
-                pass
-        DATA_FILE.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
+    def _save(self, force: bool = False) -> None:
+        """Schedule save with debounce - prevents UI blocking from frequent saves"""
+        import time
+        current_time = time.time() * 1000
+        
+        with self._save_lock:
+            # Check if we should debounce
+            if not force and (current_time - self._last_save_time) < self._save_debounce_ms:
+                if not self._save_pending:
+                    self._save_pending = True
+                    # Schedule delayed save
+                    threading.Timer(self._save_debounce_ms / 1000, self._do_save_async).start()
+                return
+            
+            self._save_pending = False
+            self._last_save_time = current_time
+        
+        # Execute save in background thread to not block UI
+        self._save_executor.submit(self._do_save_sync)
+    
+    def _do_save_async(self) -> None:
+        """Called after debounce timer - execute actual save"""
+        with self._save_lock:
+            self._save_pending = False
+        self._save_executor.submit(self._do_save_sync)
+    
+    def _do_save_sync(self) -> None:
+        """Actual sync save - runs in background thread"""
+        try:
+            data = {
+                "accounts": {h: acc.model_dump() for h, acc in self.accounts.items()},
+                "tasks": {tid: t.model_dump() for tid, t in self.tasks.items()},
+                "executions": {eid: ex.model_dump() for eid, ex in self.executions.items()},
+                "link_executions": {lid: le.model_dump() for lid, le in self.link_executions.items()},
+                "execution_settings": self.execution_settings.model_dump(),
+                "telegram_messages": self.telegram_messages[-1000:],  # Keep last 1000 messages
+                "telegram_chats": {str(k): v for k, v in self.telegram_chats.items()},
+                "chat_monitor_settings": {str(k): v.model_dump() for k, v in self.chat_monitor_settings.items()},
+                "presets": {},  # Will be saved by presets code
+            }
+            # Preserve existing presets
+            if DATA_FILE.exists():
+                try:
+                    existing = json.loads(DATA_FILE.read_text(encoding="utf-8"))
+                    data["presets"] = existing.get("presets", {})
+                except:
+                    pass
+            DATA_FILE.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
+        except Exception as e:
+            logger.error(f"Failed to save state: {e}")
 
     def log_execution(self, execution_id: str, message: str) -> None:
         exe = self.executions.get(execution_id)
@@ -578,8 +615,10 @@ async def execute_link_actions(execution_id: str) -> None:
                             
                             try:
                                 if action_lower == "view":
-                                    await broadcast_log(f"  👁 Viewing...")
-                                    await asyncio.sleep(random.randint(settings.delay_between_actions_min, settings.delay_between_actions_max))
+                                    view_time = random.randint(settings.delay_between_actions_min, settings.delay_between_actions_max)
+                                    await broadcast_log(f"  👁 Viewing for {view_time}s...")
+                                    await asyncio.sleep(view_time)
+                                    await broadcast_log(f"  ✅ View completed (page was open for {view_time}s)")
                                     
                                 elif action_lower == "like":
                                     await broadcast_log(f"  ❤️ Liking...")
@@ -754,51 +793,88 @@ async def execute_link_actions(execution_id: str) -> None:
 
 
 async def send_telegram_completion(execution: LinkExecution) -> None:
-    """Send completion notification to Telegram (edit progress message)"""
+    """Send completion notification to Telegram (edit progress message).
+    Only sends final message when ALL related executions are completed."""
     global _gui_app
     if not _gui_app or not _gui_app.tg_bot_manager:
         return
     
-    if not execution.source_chat_id:
+    if not execution.source_chat_id or not execution.progress_message_id:
         return
     
-    success = len(execution.executed_accounts)
-    failed = len(execution.failed_accounts)
-    total = success + failed
+    # Find ALL executions that share this progress_message_id
+    related_executions = []
+    async with state.lock:
+        for exec_id, exec_obj in state.link_executions.items():
+            if exec_obj.progress_message_id == execution.progress_message_id:
+                related_executions.append(exec_obj)
     
-    # Calculate time taken
-    started = execution.started_at
-    completed = execution.completed_at
+    # Check if ALL related executions are completed
+    all_completed = all(e.status in ("completed", "failed", "cancelled") for e in related_executions)
+    
+    if not all_completed:
+        # Some executions still running - don't send final message yet
+        logger.info(f"Not all related executions completed yet for {execution.id}")
+        return
+    
+    # Calculate totals
+    total_success = sum(len(e.executed_accounts) for e in related_executions)
+    total_failed = sum(len(e.failed_accounts) for e in related_executions)
+    total_accounts = execution.accounts_count  # Same for all
+    
+    # Calculate time taken (use first started -> last completed)
     try:
-        start_dt = datetime.fromisoformat(started)
-        end_dt = datetime.fromisoformat(completed)
-        duration = (end_dt - start_dt).total_seconds()
-        duration_str = f"{int(duration // 60)}хв {int(duration % 60)}с" if duration >= 60 else f"{int(duration)}с"
+        start_times = [datetime.fromisoformat(e.started_at) for e in related_executions if e.started_at]
+        end_times = [datetime.fromisoformat(e.completed_at) for e in related_executions if e.completed_at]
+        if start_times and end_times:
+            start_dt = min(start_times)
+            end_dt = max(end_times)
+            duration = (end_dt - start_dt).total_seconds()
+            duration_str = f"{int(duration // 60)}хв {int(duration % 60)}с" if duration >= 60 else f"{int(duration)}с"
+        else:
+            duration_str = "N/A"
     except:
         duration_str = "N/A"
     
     # Build message
     link_short = execution.link.split("/")[-1][:20] if "/" in execution.link else execution.link[:30]
     
+    # Build actions summary with results
+    action_emojis = {"like": "❤️", "view": "👁", "retweet": "🔄", "comment": "💬"}
+    action_results = []
+    for exec_obj in related_executions:
+        for action in exec_obj.actions:
+            emoji = action_emojis.get(action, "⚡")
+            if exec_obj.status == "completed" and len(exec_obj.failed_accounts) == 0:
+                action_results.append(f"{emoji} ✓")
+            elif exec_obj.status == "completed":
+                action_results.append(f"{emoji} ⚠️")
+            else:
+                action_results.append(f"{emoji} ✗")
+    
     # Progress bar (100%)
     bar = "▓" * 10
     
-    if failed == 0:
+    if total_failed == 0:
         emoji = "✅"
         status = "Успішно виконано"
-    elif success > 0:
+    elif total_success > 0:
         emoji = "⚠️"
         status = "Частково виконано"
     else:
         emoji = "❌"
         status = "Не вдалося"
     
+    # Build actions line
+    actions_line = " ".join(action_results) if action_results else ""
+    
     message = (
         f"{emoji} *{status}*\n\n"
         f"📎 `{link_short}...`\n"
         f"[{bar}] 100%\n"
-        f"👥 {success}/{total} акаунтів\n"
-        f"✅ {success} | ❌ {failed}\n"
+        f"👥 {total_success}/{total_accounts} акаунтів\n"
+        f"✅ {total_success} | ❌ {total_failed}\n"
+        f"{actions_line}\n"
         f"⏱ Час: {duration_str}"
     )
     
@@ -821,22 +897,40 @@ async def send_telegram_completion(execution: LinkExecution) -> None:
 
 
 async def send_telegram_failure(execution: LinkExecution, error: str) -> None:
-    """Send failure notification to Telegram (edit progress message)"""
+    """Send failure notification to Telegram (edit progress message).
+    Similar to completion - only sends final message when all related done."""
     global _gui_app
     if not _gui_app or not _gui_app.tg_bot_manager:
         return
     
-    if not execution.source_chat_id:
+    if not execution.source_chat_id or not execution.progress_message_id:
+        return
+    
+    # Find ALL executions that share this progress_message_id
+    related_executions = []
+    async with state.lock:
+        for exec_id, exec_obj in state.link_executions.items():
+            if exec_obj.progress_message_id == execution.progress_message_id:
+                related_executions.append(exec_obj)
+    
+    # Check if ALL related executions are completed/failed
+    all_done = all(e.status in ("completed", "failed", "cancelled") for e in related_executions)
+    
+    if not all_done:
+        # Some executions still running - don't send failure message yet
+        # The progress will continue to update
         return
     
     link_short = execution.link.split("/")[-1][:20] if "/" in execution.link else execution.link[:30]
     
-    success = len(execution.executed_accounts)
-    failed = len(execution.failed_accounts)
-    total = success + failed if (success + failed) > 0 else execution.accounts_count
+    # Calculate totals
+    total_success = sum(len(e.executed_accounts) for e in related_executions)
+    total_failed = sum(len(e.failed_accounts) for e in related_executions)
+    total_accounts = execution.accounts_count
     
     # Show partial progress if any
-    progress_pct = int((success + failed) / total * 100) if total > 0 else 0
+    done = total_success + total_failed
+    progress_pct = int((done / total_accounts) * 100) if total_accounts > 0 else 0
     filled = int(progress_pct / 10)
     bar = "▓" * filled + "░" * (10 - filled)
     
@@ -844,8 +938,8 @@ async def send_telegram_failure(execution: LinkExecution, error: str) -> None:
         f"❌ *Помилка виконання*\n\n"
         f"📎 `{link_short}...`\n"
         f"[{bar}] {progress_pct}%\n"
-        f"👥 {success + failed}/{total} акаунтів\n"
-        f"✅ {success} | ❌ {failed}\n"
+        f"👥 {done}/{total_accounts} акаунтів\n"
+        f"✅ {total_success} | ❌ {total_failed}\n"
         f"⚠️ {error[:100]}"
     )
     
@@ -867,14 +961,62 @@ async def send_telegram_failure(execution: LinkExecution, error: str) -> None:
 
 
 async def send_telegram_progress(execution: LinkExecution, current: int, total: int) -> None:
-    """Send progress update command via WebSocket to GUI which handles Telegram"""
+    """Send progress update command via WebSocket to GUI which handles Telegram.
+    Groups all executions with the same progress_message_id into one message."""
     if not execution.source_chat_id:
         return
     
-    success = len(execution.executed_accounts)
-    failed = len(execution.failed_accounts)
+    # Wait for progress_message_id to be set by GUI (max 5 seconds)
+    if not execution.progress_message_id:
+        for _ in range(10):
+            await asyncio.sleep(0.5)
+            async with state.lock:
+                current_exec = state.link_executions.get(execution.id)
+                if current_exec and current_exec.progress_message_id:
+                    execution = current_exec
+                    break
     
-    # Calculate remaining time
+    # If still no progress_message_id, skip this update
+    if not execution.progress_message_id:
+        logger.warning(f"No progress_message_id for execution {execution.id}, skipping progress update")
+        return
+    
+    # Find ALL executions that share this progress_message_id (same link, different actions)
+    related_executions = []
+    async with state.lock:
+        for exec_id, exec_obj in state.link_executions.items():
+            if exec_obj.progress_message_id == execution.progress_message_id:
+                related_executions.append(exec_obj)
+    
+    # Calculate totals across all related executions
+    total_accounts = 0
+    total_success = 0
+    total_failed = 0
+    total_current = 0
+    all_actions = []
+    action_emojis = {"like": "❤️", "view": "👁", "retweet": "🔄", "comment": "💬"}
+    
+    for exec_obj in related_executions:
+        total_accounts = exec_obj.accounts_count  # Same for all (same link)
+        total_success += len(exec_obj.executed_accounts)
+        total_failed += len(exec_obj.failed_accounts)
+        total_current = max(total_current, len(exec_obj.executed_accounts) + len(exec_obj.failed_accounts))
+        
+        for action in exec_obj.actions:
+            emoji = action_emojis.get(action, "⚡")
+            # Check action status
+            if exec_obj.status == "completed":
+                all_actions.append(f"{emoji} ✓")
+            elif exec_obj.status == "running":
+                all_actions.append(f"{emoji} ⏳")
+            else:
+                all_actions.append(f"{emoji}")
+    
+    # Use the main execution's data for time calculation
+    success = total_success
+    failed = total_failed
+    
+    # Calculate remaining time based on current execution
     remaining_str = "розраховується..."
     if execution.started_at and current > 0:
         try:
@@ -891,12 +1033,15 @@ async def send_telegram_progress(execution: LinkExecution, current: int, total: 
             logger.warning(f"Error calculating remaining time: {e}")
             remaining_str = "N/A"
     
-    # Progress bar
+    # Progress bar - use current execution's progress
     progress_pct = int((current / total) * 100) if total > 0 else 0
     filled = int(progress_pct / 10)
     bar = "▓" * filled + "░" * (10 - filled)
     
     link_short = execution.link.split("/")[-1][:15] if "/" in execution.link else execution.link[:20]
+    
+    # Build actions line
+    actions_line = " ".join(all_actions) if all_actions else ""
     
     message = (
         f"⏳ *Виконання...*\n\n"
@@ -904,6 +1049,7 @@ async def send_telegram_progress(execution: LinkExecution, current: int, total: 
         f"[{bar}] {progress_pct}%\n"
         f"👥 {current}/{total} акаунтів\n"
         f"✅ {success} | ❌ {failed}\n"
+        f"{actions_line}\n"
         f"⏱ Залишилось: {remaining_str}"
     )
     
@@ -921,7 +1067,7 @@ async def send_telegram_progress(execution: LinkExecution, current: int, total: 
     for client in state.log_clients:
         try:
             await client.send_json(command)
-            logger.info(f"Sent progress command to GUI for {execution.id}")
+            logger.debug(f"Sent progress command to GUI for {execution.id}")
         except Exception as e:
             logger.warning(f"Failed to send progress to client: {e}")
             disconnected.append(client)
@@ -988,7 +1134,8 @@ async def link_execution_dispatcher() -> None:
                 logger.info(f"Queued interrupted execution for resume: {exec_id}")
     
     while True:
-        await asyncio.sleep(1)
+        # Faster loop for better UI responsiveness (was 1s, now 0.2s)
+        await asyncio.sleep(0.2)
         
         execution_id_to_run = None
         is_resume = False
@@ -1108,7 +1255,8 @@ def sort_profiles(profiles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 async def dispatcher() -> None:
     while True:
-        await asyncio.sleep(0.5)
+        # Faster loop for better UI responsiveness (was 0.5s, now 0.15s)
+        await asyncio.sleep(0.15)
         async with state.lock:
             if not state.exec_queue:
                 continue
@@ -1882,6 +2030,18 @@ async def save_telegram_chat(chat: dict):
     return {"saved": True}
 
 
+@app.post("/api/telegram/chats/{chat_id}/active-thread")
+async def save_active_thread(chat_id: int, data: dict):
+    """Save active thread ID for a chat"""
+    thread_id = data.get("active_thread_id")
+    async with state.lock:
+        if int(chat_id) not in state.telegram_chats:
+            state.telegram_chats[int(chat_id)] = {"chat_id": chat_id}
+        state.telegram_chats[int(chat_id)]["active_thread_id"] = thread_id
+        state._save()
+    return {"saved": True, "chat_id": chat_id, "active_thread_id": thread_id}
+
+
 @app.get("/api/telegram/messages")
 async def get_telegram_messages(chat_id: Optional[int] = None, limit: int = 100):
     """Get saved Telegram messages"""
@@ -2458,14 +2618,39 @@ class GuiApp:
         widget.delete("1.0", "end")
 
     def _log(self, msg: str) -> None:
+        """Log to log window with batching for UI performance"""
         if not self.log_box:
             return
-        def _append():
-            self.log_box.insert("end", msg + "\n")
-            self.log_box.see("end")
-
-        # Ensure thread-safe UI updates
-        self.root.after(0, _append)
+        
+        # Batch multiple log messages to reduce UI updates
+        if not hasattr(self, '_log_buffer'):
+            self._log_buffer = []
+            self._log_flush_scheduled = False
+        
+        self._log_buffer.append(msg)
+        
+        # Schedule flush if not already scheduled
+        if not self._log_flush_scheduled:
+            self._log_flush_scheduled = True
+            self.root.after(50, self._flush_log_buffer)  # 50ms batching
+    
+    def _flush_log_buffer(self) -> None:
+        """Flush log buffer to UI"""
+        if not self.log_box or not hasattr(self, '_log_buffer'):
+            return
+        
+        self._log_flush_scheduled = False
+        
+        if not self._log_buffer:
+            return
+        
+        # Join all buffered messages
+        text = "\n".join(self._log_buffer) + "\n"
+        self._log_buffer.clear()
+        
+        # Insert and scroll in one operation
+        self.log_box.insert("end", text)
+        self.log_box.see("end")
 
     def _run_bg(self, fn, *args, **kwargs):
         self.executor.submit(fn, *args, **kwargs)
@@ -3350,7 +3535,7 @@ class GuiApp:
         threading.Thread(target=run_ws, daemon=True).start()
     
     def _handle_telegram_progress(self, data: dict) -> None:
-        """Handle telegram_progress command from server - send/edit message in Telegram"""
+        """Handle telegram_progress command from server - ONLY edit existing messages, never create new"""
         if not self.tg_bot_manager or not self.tg_bot_manager.is_running:
             return
         
@@ -3362,30 +3547,27 @@ class GuiApp:
         if not chat_id or not message:
             return
         
+        # CRITICAL: Only edit if we have message_id, never create new messages here
+        # New messages are created by _send_initial_progress
+        if not message_id:
+            self._log(f"⚠ No message_id for progress update, skipping (exec: {execution_id[:8] if execution_id else 'N/A'})")
+            return
+        
         def do_telegram_update():
             import asyncio
             try:
                 loop = asyncio.new_event_loop()
                 asyncio.set_event_loop(loop)
                 
-                if message_id:
-                    # Edit existing message
-                    result = loop.run_until_complete(
-                        self.tg_bot_manager.edit_message(chat_id, message_id, message)
-                    )
-                    if result:
-                        self._log(f"📊 Progress updated for {execution_id[:8]}")
-                else:
-                    # Send new message and save ID
-                    new_msg_id = loop.run_until_complete(
-                        self.tg_bot_manager.send_reply(chat_id, message)
-                    )
-                    if new_msg_id and execution_id:
-                        # Save progress_message_id via API
-                        self._save_progress_message_id(execution_id, new_msg_id)
-                        self._log(f"📊 Progress message sent for {execution_id[:8]}")
+                # Edit existing message
+                result = loop.run_until_complete(
+                    self.tg_bot_manager.edit_message(chat_id, message_id, message)
+                )
+                if result:
+                    self._log(f"📊 Progress updated for {execution_id[:8] if execution_id else 'N/A'}")
             except Exception as e:
-                self._log(f"TG progress error: {e}")
+                if "message is not modified" not in str(e).lower():
+                    self._log(f"TG progress error: {e}")
         
         # Run in background thread to not block
         threading.Thread(target=do_telegram_update, daemon=True).start()
@@ -4044,7 +4226,8 @@ class GuiApp:
                     
             except Exception as e:
                 self._log(f"Telegram bot error: {e}")
-                self.root.after(0, lambda: self.tg_status.set(f"🔴 Error: {str(e)[:30]}"))
+                error_msg = str(e)[:30]
+                self.root.after(0, lambda msg=error_msg: self.tg_status.set(f"🔴 Error: {msg}"))
         
         self.tg_bot_thread = threading.Thread(target=connect_job, daemon=True)
         self.tg_bot_thread.start()
@@ -4351,8 +4534,10 @@ class GuiApp:
                 if settings.get("links_processed_today", 0) >= settings.get("max_links_per_day", 50):
                     self._log(f"⚠️ Daily limit reached for chat {message.chat_title}")
                     if self.tg_bot_manager:
+                        thread_id = getattr(message, 'thread_id', None)
                         self._send_tg_reply(chat_id, message_id,
-                            f"⚠️ Денний ліміт вичерпано ({settings.get('max_links_per_day', 50)} посилань)")
+                            f"⚠️ Денний ліміт вичерпано ({settings.get('max_links_per_day', 50)} посилань)",
+                            thread_id=thread_id)
                     return
                 
                 # Check keyword filters
@@ -4389,22 +4574,54 @@ class GuiApp:
                 created_executions = []
                 tasks = []
                 
+                # Get existing executions to check for duplicates
+                existing_executions = await self._async_get(
+                    f"{self.server_url.get()}/api/link-executions",
+                    timeout=10
+                ) or []
+                
+                # Get links that are already being executed (pending or running)
+                active_links = set()
+                for exec_data in existing_executions:
+                    if exec_data.get("status") in ("pending", "running"):
+                        active_links.add(exec_data.get("link"))
+                
                 for link in message.x_links:
+                    # Skip if this link is already being executed
+                    if link in active_links:
+                        self._log(f"⏭ Skipping duplicate link (already executing): {link[:50]}...")
+                        continue
+                    
                     self._log(f"🤖 Auto-executing from chat {message.chat_title}: {link}")
                     
-                    # Get ratios from message if provided (format: "20:80:0:0 https://x.com/...")
+                    # Get overrides from message (format: "100:30:0:0 https://x.com/...")
+                    link_overrides = getattr(message, 'link_overrides', {})
+                    link_override = link_overrides.get(link, {}) if link_overrides else {}
+                    
+                    # Get ratios from message
                     link_ratios = getattr(message, 'link_ratios', {})
                     action_ratios = link_ratios.get(link, {}) if link_ratios else {}
+                    
+                    # Determine accounts_count: override from message OR monitor settings
+                    accounts_count = link_override.get('accounts_override') or settings.get("accounts_count", 5)
+                    
+                    # Determine actions: override from message OR monitor settings
+                    actions_list = link_override.get('actions_list') or settings.get("actions", ["like"])
                     
                     # If no custom ratios, use monitor settings
                     if not action_ratios:
                         action_ratios = settings.get("action_ratios", {})
                     
+                    # Log what we're doing
+                    if link_override.get('accounts_override'):
+                        counts = link_override.get('counts', {})
+                        self._log(f"   📊 Custom format: {counts.get('view', 0)} views, {counts.get('like', 0)} likes -> {accounts_count} profiles")
+                    
                     payload = {
                         "link": link,
-                        "actions": settings.get("actions", ["like"]),
+                        "actions": actions_list,
                         "action_ratios": action_ratios,
-                        "accounts_count": settings.get("accounts_count", 5),
+                        "accounts_count": accounts_count,
                         "accounts_mode": settings.get("accounts_mode", "random"),
                         "delay_min": settings.get("delay_min", 5),
                         "delay_max": settings.get("delay_max", 30),
@@ -4424,7 +4641,9 @@ class GuiApp:
                 
                 # Send initial progress message
                 if created_executions and self.tg_bot_manager:
-                    self._send_initial_progress(chat_id, message_id, settings, queue_info, created_executions)
+                    thread_id = getattr(message, 'thread_id', None)
+                    self._log(f"📊 Auto-execute: Sending initial progress with thread_id={thread_id}")
+                    self._send_initial_progress(chat_id, message_id, settings, queue_info, created_executions, thread_id)
                         
             except Exception as e:
                 self._log(f"✗ Auto-execute error: {e}")
@@ -4502,7 +4721,7 @@ class GuiApp:
             self._log(f"ERR GET /api/link-executions: {e}")
         return {"pending_count": 0, "running_count": 0, "estimated_minutes": 0}
     
-    def _send_tg_reply(self, chat_id: int, message_id: int, text: str) -> None:
+    def _send_tg_reply(self, chat_id: int, message_id: int, text: str, thread_id: int = None) -> None:
         """Send a simple reply to Telegram"""
         if not self.tg_bot_manager or not self.tg_bot_manager.is_running:
             return
@@ -4511,16 +4730,16 @@ class GuiApp:
             loop = self.tg_bot_manager.event_loop
             if loop and loop.is_running():
                 asyncio.run_coroutine_threadsafe(
-                    self.tg_bot_manager.send_reply(chat_id, text, message_id),
+                    self.tg_bot_manager.send_reply(chat_id, text, message_id, message_thread_id=thread_id),
                     loop
                 )
         except Exception as e:
             self._log(f"Failed to send TG reply: {e}")
     
     def _send_initial_progress(self, chat_id: int, message_id: int, settings: dict, 
-                                queue_info: dict, created_executions: list) -> None:
-        """Send initial progress message and save message_id for later editing"""
-        if not self.tg_bot_manager:
+                                queue_info: dict, created_executions: list, thread_id: int = None) -> None:
+        """Send ONE initial progress message for ALL executions from the same link"""
+        if not self.tg_bot_manager or not created_executions:
             return
         
         actions = settings.get("actions", ["like"])
@@ -4528,55 +4747,58 @@ class GuiApp:
         
         # Build actions string with ratios
         action_strs = []
+        action_emojis = {"like": "❤️", "view": "👁", "retweet": "🔄", "comment": "💬"}
         for action in actions:
             ratio = ratios.get(action, 100)
+            emoji = action_emojis.get(action, "⚡")
             if ratio < 100:
-                action_strs.append(f"{action} ({ratio}%)")
+                action_strs.append(f"{emoji} {action} {ratio}%")
             else:
-                action_strs.append(action)
+                action_strs.append(f"{emoji} {action}")
         
-        total_accounts = sum(e["accounts_count"] for e in created_executions)
+        # Use first execution's link (all should be same link)
+        first_exec = created_executions[0]
+        link_short = first_exec["link"].split("/")[-1][:20] if "/" in first_exec["link"] else first_exec["link"][:25]
+        total_accounts = first_exec.get("accounts_count", 5)
         
-        # Build initial progress message
-        for exec_data in created_executions:
-            link_short = exec_data["link"].split("/")[-1][:20] if "/" in exec_data["link"] else exec_data["link"][:25]
-            acc_count = exec_data["accounts_count"]
-            
-            if queue_info["pending_count"] > 1:
-                # There's a queue
-                msg = (
-                    f"⏳ *В черзі...*\n\n"
-                    f"📎 `{link_short}...`\n"
-                    f"[░░░░░░░░░░] 0%\n"
-                    f"👥 0/{acc_count} акаунтів\n"
-                    f"⚡ {', '.join(action_strs)}\n\n"
-                    f"📊 Перед вами: {queue_info['pending_count'] - 1} завдань\n"
-                    f"⏱ Приблизно: ~{queue_info['estimated_minutes']} хв"
+        # Build ONE message for all actions
+        if queue_info["pending_count"] > 1:
+            # There's a queue
+            msg = (
+                f"⏳ *В черзі...*\n\n"
+                f"📎 `{link_short}...`\n"
+                f"[░░░░░░░░░░] 0%\n"
+                f"👥 0/{total_accounts} акаунтів\n"
+                f"⚡ {', '.join(action_strs)}\n\n"
+                f"📊 Перед вами: {queue_info['pending_count'] - 1} завдань\n"
+                f"⏱ Приблизно: ~{queue_info['estimated_minutes']} хв"
+            )
+        else:
+            # No queue, starting now
+            msg = (
+                f"⏳ *Виконання...*\n\n"
+                f"📎 `{link_short}...`\n"
+                f"[░░░░░░░░░░] 0%\n"
+                f"👥 0/{total_accounts} акаунтів\n"
+                f"✅ 0 | ❌ 0\n"
+                f"⚡ {', '.join(action_strs)}\n"
+                f"⏱ Залишилось: розраховується..."
+            )
+        
+        try:
+            # Send ONE message
+            loop = self.tg_bot_manager.event_loop
+            if loop and loop.is_running():
+                future = asyncio.run_coroutine_threadsafe(
+                    self.tg_bot_manager.send_reply(chat_id, msg, message_id, message_thread_id=thread_id),
+                    loop
                 )
-            else:
-                # No queue, starting now
-                msg = (
-                    f"⏳ *Виконання...*\n\n"
-                    f"📎 `{link_short}...`\n"
-                    f"[░░░░░░░░░░] 0%\n"
-                    f"👥 0/{acc_count} акаунтів\n"
-                    f"✅ 0 | ❌ 0\n"
-                    f"⏱ Залишилось: розраховується..."
-                )
-            
-            try:
-                # Send message and save message_id for later editing
-                loop = self.tg_bot_manager.event_loop
-                if loop and loop.is_running():
-                    future = asyncio.run_coroutine_threadsafe(
-                        self.tg_bot_manager.send_reply(chat_id, msg, message_id),
-                        loop
-                    )
-                    # Wait for result (message_id)
-                    sent_msg_id = future.result(timeout=10)
-                    
-                    if sent_msg_id:
-                        # Update execution with progress_message_id
+                # Wait for result (message_id)
+                sent_msg_id = future.result(timeout=10)
+                
+                if sent_msg_id:
+                    # Update ALL executions with the SAME progress_message_id
+                    for exec_data in created_executions:
                         exec_id = exec_data["id"]
                         try:
                             requests.patch(
@@ -4584,11 +4806,12 @@ class GuiApp:
                                 json={"progress_message_id": sent_msg_id},
                                 timeout=10
                             )
-                            self._log(f"Saved progress message ID {sent_msg_id} for execution {exec_id[:8]}")
                         except Exception as e:
                             self._log(f"Failed to save progress message ID: {e}")
-            except Exception as e:
-                self._log(f"Failed to send initial progress: {e}")
+                    
+                    self._log(f"📊 Progress message {sent_msg_id} for {len(created_executions)} executions")
+        except Exception as e:
+            self._log(f"Failed to send initial progress: {e}")
     
     def _tg_execute_action(self, action: str) -> None:
         """Execute action on selected link using new execution system"""
@@ -5126,15 +5349,39 @@ class GuiApp:
     # ==================== END TELEGRAM ====================
     
     def _console_log(self, msg: str) -> None:
-        """Log to console window"""
+        """Log to console window with batching for UI performance"""
         if not self.console_text:
             return
-        def _append():
-            self.console_text.insert("end", f"{msg}\n")
-            self.console_text.see("end")
-
-        # Ensure thread-safe UI updates
-        self.root.after(0, _append)
+        
+        # Batch multiple log messages to reduce UI updates
+        if not hasattr(self, '_console_buffer'):
+            self._console_buffer = []
+            self._console_flush_scheduled = False
+        
+        self._console_buffer.append(msg)
+        
+        # Schedule flush if not already scheduled
+        if not self._console_flush_scheduled:
+            self._console_flush_scheduled = True
+            self.root.after(50, self._flush_console_buffer)  # 50ms batching
+    
+    def _flush_console_buffer(self) -> None:
+        """Flush console buffer to UI"""
+        if not self.console_text or not hasattr(self, '_console_buffer'):
+            return
+        
+        self._console_flush_scheduled = False
+        
+        if not self._console_buffer:
+            return
+        
+        # Join all buffered messages
+        text = "\n".join(self._console_buffer) + "\n"
+        self._console_buffer.clear()
+        
+        # Insert and scroll in one operation
+        self.console_text.insert("end", text)
+        self.console_text.see("end")
 
 
 def run_server_blocking() -> None:

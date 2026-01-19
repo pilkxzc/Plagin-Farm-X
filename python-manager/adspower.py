@@ -18,6 +18,11 @@ class AdsPowerClient:
         self.session = requests.Session()
         self._last_request_time = 0
         self._min_request_interval = 1.2  # 1.2s between requests to avoid rate limit
+        
+        # Caching for UI responsiveness
+        self._profiles_cache: List[Dict[str, Any]] = []
+        self._profiles_cache_time: float = 0
+        self._profiles_cache_ttl: float = 30  # Cache TTL in seconds
 
     def _request(self, method: str, endpoint: str, **kwargs) -> Dict[str, Any]:
         """Make API request to AdsPower"""
@@ -42,8 +47,19 @@ class AdsPowerClient:
             logger.error(f"AdsPower request failed: {e}")
             return {"code": -1, "msg": str(e)}
 
-    def list_profiles(self, page: int = 1, page_size: int = 100) -> List[Dict[str, Any]]:
-        """Get list of ALL browser profiles (handles pagination automatically)"""
+    def list_profiles(self, page: int = 1, page_size: int = 100, use_cache: bool = True) -> List[Dict[str, Any]]:
+        """Get list of ALL browser profiles (handles pagination automatically)
+        
+        Args:
+            use_cache: If True, return cached profiles if still valid (for UI responsiveness)
+        """
+        # Return cached data if valid and use_cache enabled
+        if use_cache and self._profiles_cache:
+            cache_age = time.time() - self._profiles_cache_time
+            if cache_age < self._profiles_cache_ttl:
+                logger.debug(f"Returning cached profiles ({len(self._profiles_cache)} items, {cache_age:.1f}s old)")
+                return self._profiles_cache
+        
         all_profiles = []
         current_page = page
         
@@ -74,7 +90,17 @@ class AdsPowerClient:
             current_page += 1
         
         logger.info(f"Retrieved total {len(all_profiles)} profiles from AdsPower")
+        
+        # Update cache
+        self._profiles_cache = all_profiles
+        self._profiles_cache_time = time.time()
+        
         return all_profiles
+    
+    def invalidate_cache(self) -> None:
+        """Invalidate profiles cache (call after profile changes)"""
+        self._profiles_cache = []
+        self._profiles_cache_time = 0
 
     def get_profile(self, user_id: str) -> Optional[Dict[str, Any]]:
         """Get single profile info"""
@@ -83,18 +109,36 @@ class AdsPowerClient:
             return data.get("data")
         return None
 
-    def start_profile(self, user_id: str, open_tabs: int = 0, visible: bool = True) -> Optional[Dict[str, Any]]:
+    def start_profile(self, user_id: str, open_tabs: int = 0, visible: bool = True, retry_with_random_proxy: bool = True) -> Optional[Dict[str, Any]]:
         """
         Open browser profile
         Returns: {"ws": {"selenium": "...", "puppeteer": "..."}, "debug_port": "...", "webdriver": "..."}
+        
+        Args:
+            retry_with_random_proxy: If True and start fails due to proxy, try changing to random proxy
         """
         data = self._request("GET", "/api/v1/browser/start", params={
             "user_id": user_id,
             "open_tabs": open_tabs,  # 0 = no tabs
             "headless": 0 if visible else 1  # 0 = show window, 1 = headless
         })
+        
         if data.get("code") == 0:
             return data.get("data")
+        
+        # Якщо помилка і retry_with_random_proxy=True, спробувати змінити проксі
+        if retry_with_random_proxy and data.get("code") == -1:
+            error_msg = data.get("msg", "").lower()
+            if "proxy" in error_msg or "timeout" in error_msg or "not open" in error_msg:
+                logger.warning(f"AdsPower proxy error for {user_id}: {data.get('msg')}, changing to random proxy...")
+                
+                if self._change_to_random_proxy(user_id):
+                    logger.info(f"Changed proxy for {user_id}, retrying start...")
+                    import time
+                    time.sleep(2)  # Wait for profile update
+                    # Retry without further proxy changes
+                    return self.start_profile(user_id, open_tabs, visible, retry_with_random_proxy=False)
+        
         return None
 
     def start_profile_v2(self, profile_id: str, launch_args: Optional[List[str]] = None, open_tabs: int = 1, visible: bool = True) -> Optional[Dict[str, Any]]:
@@ -112,6 +156,187 @@ class AdsPowerClient:
             return data.get("data")
         logger.debug(f"API v2 start failed: {data}")
         return None
+
+    def _change_to_random_proxy(self, user_id: str) -> bool:
+        """
+        Change proxy to random server for profile.
+        
+        Returns:
+            True if proxy changed successfully
+        """
+        try:
+            # Всі 300+ проксі з файлу proxi (формат: http://user:pass@host:port)
+            free_proxies = [
+                "http://316TH4F2:O5XX9KEB@91.211.33.145:45784", "http://316TH4F2:O5XX9KEB@91.211.32.39:46260",
+                "http://316TH4F2:O5XX9KEB@82.29.111.253:48026", "http://316TH4F2:O5XX9KEB@91.211.33.99:45682",
+                "http://316TH4F2:O5XX9KEB@5.253.67.249:47068", "http://316TH4F2:O5XX9KEB@91.211.34.141:46326",
+                "http://316TH4F2:O5XX9KEB@91.211.32.248:45452", "http://316TH4F2:O5XX9KEB@213.145.72.88:46190",
+                "http://316TH4F2:O5XX9KEB@91.211.33.108:45704", "http://316TH4F2:O5XX9KEB@82.29.110.205:47422",
+                "http://316TH4F2:O5XX9KEB@45.65.118.99:45196", "http://316TH4F2:O5XX9KEB@91.211.33.224:46028",
+                "http://316TH4F2:O5XX9KEB@213.145.76.166:47362", "http://316TH4F2:O5XX9KEB@45.65.118.40:45078",
+                "http://316TH4F2:O5XX9KEB@91.211.32.49:45056", "http://316TH4F2:O5XX9KEB@82.29.111.198:47916",
+                "http://316TH4F2:O5XX9KEB@82.29.111.113:47746", "http://316TH4F2:O5XX9KEB@91.211.35.141:46860",
+                "http://316TH4F2:O5XX9KEB@91.211.32.119:45172", "http://316TH4F2:O5XX9KEB@5.253.67.223:47016",
+                "http://316TH4F2:O5XX9KEB@91.211.32.78:47246", "http://316TH4F2:O5XX9KEB@91.211.34.111:46188",
+                "http://316TH4F2:O5XX9KEB@91.211.34.252:46560", "http://316TH4F2:O5XX9KEB@213.145.77.249:48036",
+                "http://316TH4F2:O5XX9KEB@91.211.32.238:45432", "http://316TH4F2:O5XX9KEB@91.211.33.166:45828",
+                "http://316TH4F2:O5XX9KEB@91.211.35.182:46872", "http://316TH4F2:O5XX9KEB@91.211.35.46:46662",
+                "http://316TH4F2:O5XX9KEB@91.211.33.94:45672", "http://316TH4F2:O5XX9KEB@31.57.44.101:46204",
+                "http://316TH4F2:O5XX9KEB@91.211.33.231:45948", "http://316TH4F2:O5XX9KEB@91.211.32.42:47324",
+                "http://316TH4F2:O5XX9KEB@91.211.35.22:46610", "http://316TH4F2:O5XX9KEB@91.211.32.61:46640",
+                "http://316TH4F2:O5XX9KEB@91.211.34.101:46240", "http://316TH4F2:O5XX9KEB@91.211.32.10:45318",
+                "http://316TH4F2:O5XX9KEB@5.253.67.197:46964", "http://316TH4F2:O5XX9KEB@91.211.34.41:46116",
+                "http://316TH4F2:O5XX9KEB@45.65.118.205:45408", "http://316TH4F2:O5XX9KEB@146.103.9.169:46844",
+                "http://316TH4F2:O5XX9KEB@178.208.178.102:52922", "http://316TH4F2:O5XX9KEB@91.211.33.28:45526",
+                "http://316TH4F2:O5XX9KEB@146.103.9.3:46512", "http://316TH4F2:O5XX9KEB@91.211.33.204:45904",
+                "http://316TH4F2:O5XX9KEB@82.29.110.44:47100", "http://316TH4F2:O5XX9KEB@91.211.34.156:46358",
+                "http://316TH4F2:O5XX9KEB@91.211.34.124:46290", "http://316TH4F2:O5XX9KEB@91.211.35.6:46578",
+                "http://316TH4F2:O5XX9KEB@91.211.33.210:45916", "http://316TH4F2:O5XX9KEB@91.211.35.111:46800",
+                "http://316TH4F2:O5XX9KEB@141.11.162.129:47266", "http://316TH4F2:O5XX9KEB@141.11.163.137:47788",
+                "http://316TH4F2:O5XX9KEB@141.11.168.113:57533", "http://316TH4F2:O5XX9KEB@141.11.169.218:58610",
+                "http://316TH4F2:O5XX9KEB@141.11.170.182:56216", "http://316TH4F2:O5XX9KEB@141.11.171.191:57005",
+                "http://316TH4F2:O5XX9KEB@141.11.206.188:45368", "http://316TH4F2:O5XX9KEB@141.11.207.43:45584",
+                "http://316TH4F2:O5XX9KEB@141.11.54.115:48246", "http://316TH4F2:O5XX9KEB@141.11.55.121:48764",
+                "http://316TH4F2:O5XX9KEB@146.103.8.72:46144", "http://316TH4F2:O5XX9KEB@146.103.9.4:46514",
+                "http://316TH4F2:O5XX9KEB@154.16.18.102:52160", "http://316TH4F2:O5XX9KEB@154.16.76.165:51587",
+                "http://316TH4F2:O5XX9KEB@178.208.178.80:52856", "http://316TH4F2:O5XX9KEB@178.208.179.98:53672",
+                "http://316TH4F2:O5XX9KEB@193.7.203.90:45172", "http://316TH4F2:O5XX9KEB@194.59.9.254:46014",
+                "http://316TH4F2:O5XX9KEB@213.145.72.190:46394", "http://316TH4F2:O5XX9KEB@213.145.73.109:46740",
+                "http://316TH4F2:O5XX9KEB@213.145.76.33:47096", "http://316TH4F2:O5XX9KEB@213.145.77.184:47906",
+                "http://316TH4F2:O5XX9KEB@213.145.78.48:48142", "http://316TH4F2:O5XX9KEB@213.145.79.98:48750",
+                "http://316TH4F2:O5XX9KEB@31.57.44.89:46180", "http://316TH4F2:O5XX9KEB@31.57.45.201:46910",
+                "http://316TH4F2:O5XX9KEB@45.158.60.178:45852", "http://316TH4F2:O5XX9KEB@45.158.61.230:46464",
+                "http://316TH4F2:O5XX9KEB@45.65.118.144:45286", "http://316TH4F2:O5XX9KEB@5.253.66.13:46088",
+                "http://316TH4F2:O5XX9KEB@5.253.67.174:46918", "http://316TH4F2:O5XX9KEB@82.29.110.181:47374",
+                "http://316TH4F2:O5XX9KEB@82.29.111.69:47658", "http://316TH4F2:O5XX9KEB@88.216.182.108:54470",
+                "http://316TH4F2:O5XX9KEB@88.216.183.2:54914", "http://316TH4F2:O5XX9KEB@89.213.118.103:45198",
+                "http://316TH4F2:O5XX9KEB@89.213.119.136:45770", "http://316TH4F2:O5XX9KEB@91.211.32.8:45240",
+                "http://316TH4F2:O5XX9KEB@91.211.33.44:45562", "http://316TH4F2:O5XX9KEB@91.211.34.117:46276",
+                "http://316TH4F2:O5XX9KEB@91.211.35.14:46594", "http://316TH4F2:O5XX9KEB@93.123.100.37:46580",
+                "http://316TH4F2:O5XX9KEB@93.123.101.161:47396", "http://316TH4F2:O5XX9KEB@91.211.33.47:45572",
+                "http://316TH4F2:O5XX9KEB@88.216.182.248:54890", "http://316TH4F2:O5XX9KEB@91.211.34.254:46490",
+                "http://316TH4F2:O5XX9KEB@91.211.32.73:45066", "http://316TH4F2:O5XX9KEB@194.59.9.216:45938",
+                "http://316TH4F2:O5XX9KEB@91.211.34.65:46164", "http://316TH4F2:O5XX9KEB@91.211.33.172:45840",
+                "http://316TH4F2:O5XX9KEB@91.211.34.183:46340", "http://316TH4F2:O5XX9KEB@91.211.34.27:46086",
+                "http://316TH4F2:O5XX9KEB@91.211.35.97:46768", "http://316TH4F2:O5XX9KEB@82.29.111.215:47950",
+                "http://316TH4F2:O5XX9KEB@91.211.32.85:52505", "http://316TH4F2:O5XX9KEB@194.59.9.218:45942",
+                "http://316TH4F2:O5XX9KEB@194.59.9.158:45822", "http://316TH4F2:O5XX9KEB@91.211.34.193:46436",
+                "http://316TH4F2:O5XX9KEB@91.211.35.174:46930", "http://316TH4F2:O5XX9KEB@91.211.34.147:46264",
+                "http://316TH4F2:O5XX9KEB@91.211.32.252:45462", "http://316TH4F2:O5XX9KEB@91.211.33.214:45926",
+                "http://316TH4F2:O5XX9KEB@141.11.169.183:58505", "http://316TH4F2:O5XX9KEB@91.211.33.60:45596",
+                "http://316TH4F2:O5XX9KEB@91.211.35.154:46888", "http://316TH4F2:O5XX9KEB@213.145.77.12:47562",
+                "http://316TH4F2:O5XX9KEB@31.57.45.154:46816", "http://316TH4F2:O5XX9KEB@91.211.35.147:46874",
+                "http://316TH4F2:O5XX9KEB@141.11.54.81:48178", "http://316TH4F2:O5XX9KEB@31.57.44.75:46152",
+                "http://316TH4F2:O5XX9KEB@213.145.79.3:48560", "http://316TH4F2:O5XX9KEB@146.103.8.112:46224",
+                "http://316TH4F2:O5XX9KEB@91.211.33.202:45900", "http://316TH4F2:O5XX9KEB@91.211.35.161:46902",
+                "http://316TH4F2:O5XX9KEB@82.29.110.107:47226", "http://316TH4F2:O5XX9KEB@91.211.35.102:46780",
+                "http://316TH4F2:O5XX9KEB@91.211.32.201:45378", "http://316TH4F2:O5XX9KEB@91.211.33.252:45994",
+                "http://316TH4F2:O5XX9KEB@91.211.32.210:45368", "http://316TH4F2:O5XX9KEB@91.211.34.178:46404",
+                "http://316TH4F2:O5XX9KEB@91.211.34.187:46424", "http://316TH4F2:O5XX9KEB@141.11.169.8:57980",
+                "http://316TH4F2:O5XX9KEB@91.211.33.85:45650", "http://316TH4F2:O5XX9KEB@91.211.32.173:45290",
+                "http://316TH4F2:O5XX9KEB@91.211.35.114:46806", "http://316TH4F2:O5XX9KEB@31.57.44.226:46454",
+                "http://316TH4F2:O5XX9KEB@91.211.32.239:45434", "http://316TH4F2:O5XX9KEB@91.211.35.48:46666",
+                "http://316TH4F2:O5XX9KEB@91.211.33.3:45476", "http://316TH4F2:O5XX9KEB@91.211.35.108:46718",
+                "http://316TH4F2:O5XX9KEB@91.211.32.18:47552", "http://316TH4F2:O5XX9KEB@91.211.32.66:46792",
+                "http://316TH4F2:O5XX9KEB@91.211.33.161:45818", "http://316TH4F2:O5XX9KEB@91.211.34.184:46342",
+                "http://316TH4F2:O5XX9KEB@91.211.32.225:45406", "http://316TH4F2:O5XX9KEB@91.211.35.89:46752",
+                "http://316TH4F2:O5XX9KEB@45.158.61.238:46480", "http://316TH4F2:O5XX9KEB@91.211.35.90:46754",
+                "http://316TH4F2:O5XX9KEB@82.29.111.3:47526", "http://316TH4F2:O5XX9KEB@141.11.55.215:48952",
+                "http://QUOA8UU5:MCH59KAQ@141.11.162.144:47296", "http://QUOA8UU5:MCH59KAQ@141.11.163.216:47946",
+                "http://QUOA8UU5:MCH59KAQ@141.11.168.56:57362", "http://QUOA8UU5:MCH59KAQ@141.11.169.17:58007",
+                "http://QUOA8UU5:MCH59KAQ@141.11.170.8:55694", "http://QUOA8UU5:MCH59KAQ@141.11.171.123:56801",
+                "http://QUOA8UU5:MCH59KAQ@141.11.206.226:45444", "http://QUOA8UU5:MCH59KAQ@141.11.207.135:45768",
+                "http://QUOA8UU5:MCH59KAQ@141.11.54.174:48364", "http://QUOA8UU5:MCH59KAQ@141.11.55.62:48646",
+                "http://QUOA8UU5:MCH59KAQ@146.103.8.146:46292", "http://QUOA8UU5:MCH59KAQ@146.103.9.24:46554",
+                "http://QUOA8UU5:MCH59KAQ@154.16.18.82:52100", "http://QUOA8UU5:MCH59KAQ@154.16.76.242:51818",
+                "http://QUOA8UU5:MCH59KAQ@178.208.178.241:53339", "http://QUOA8UU5:MCH59KAQ@178.208.179.17:53429",
+                "http://QUOA8UU5:MCH59KAQ@193.7.203.47:45086", "http://QUOA8UU5:MCH59KAQ@194.59.9.209:45924",
+                "http://QUOA8UU5:MCH59KAQ@213.145.72.48:46110", "http://QUOA8UU5:MCH59KAQ@213.145.73.64:46650",
+                "http://QUOA8UU5:MCH59KAQ@213.145.76.100:47230", "http://QUOA8UU5:MCH59KAQ@213.145.77.71:47680",
+                "http://QUOA8UU5:MCH59KAQ@213.145.78.76:48198", "http://QUOA8UU5:MCH59KAQ@213.145.79.49:48652",
+                "http://QUOA8UU5:MCH59KAQ@31.57.44.194:46390", "http://QUOA8UU5:MCH59KAQ@31.57.45.243:46994",
+                "http://QUOA8UU5:MCH59KAQ@45.158.60.63:45622", "http://QUOA8UU5:MCH59KAQ@45.158.61.52:46108",
+                "http://QUOA8UU5:MCH59KAQ@45.65.118.11:45020", "http://QUOA8UU5:MCH59KAQ@5.253.66.16:46094",
+                "http://QUOA8UU5:MCH59KAQ@5.253.67.22:46612", "http://QUOA8UU5:MCH59KAQ@82.29.110.138:47288",
+                "http://QUOA8UU5:MCH59KAQ@82.29.111.60:47640", "http://QUOA8UU5:MCH59KAQ@88.216.182.167:54647",
+                "http://QUOA8UU5:MCH59KAQ@88.216.183.235:55613", "http://QUOA8UU5:MCH59KAQ@89.213.119.28:45554",
+                "http://QUOA8UU5:MCH59KAQ@91.211.32.240:45436", "http://QUOA8UU5:MCH59KAQ@91.211.33.110:45708",
+                "http://QUOA8UU5:MCH59KAQ@91.211.34.92:46222", "http://QUOA8UU5:MCH59KAQ@91.211.35.143:46864",
+                "http://QUOA8UU5:MCH59KAQ@93.123.100.60:46626", "http://QUOA8UU5:MCH59KAQ@93.123.101.96:47266",
+                "http://QUOA8UU5:MCH59KAQ@91.211.35.217:46946", "http://QUOA8UU5:MCH59KAQ@91.211.34.182:46338",
+                "http://QUOA8UU5:MCH59KAQ@91.211.32.91:45082", "http://QUOA8UU5:MCH59KAQ@141.11.54.20:48056",
+                "http://QUOA8UU5:MCH59KAQ@82.29.111.247:48014", "http://QUOA8UU5:MCH59KAQ@45.65.118.47:45092",
+                "http://QUOA8UU5:MCH59KAQ@178.208.178.238:53330", "http://QUOA8UU5:MCH59KAQ@146.103.9.22:46550",
+                "http://QUOA8UU5:MCH59KAQ@31.57.44.68:46138", "http://QUOA8UU5:MCH59KAQ@91.211.35.234:47056",
+                "http://QUOA8UU5:MCH59KAQ@91.211.33.87:45654", "http://QUOA8UU5:MCH59KAQ@91.211.35.96:46766",
+                "http://QUOA8UU5:MCH59KAQ@91.211.33.164:45824", "http://QUOA8UU5:MCH59KAQ@91.211.33.27:45524",
+                "http://QUOA8UU5:MCH59KAQ@178.208.178.17:52667", "http://QUOA8UU5:MCH59KAQ@45.158.60.129:45754",
+                "http://QUOA8UU5:MCH59KAQ@91.211.35.55:46680", "http://QUOA8UU5:MCH59KAQ@82.29.110.59:47130",
+                "http://QUOA8UU5:MCH59KAQ@154.16.76.68:51296", "http://QUOA8UU5:MCH59KAQ@91.211.35.70:46712",
+                "http://QUOA8UU5:MCH59KAQ@91.211.34.185:46420", "http://QUOA8UU5:MCH59KAQ@154.16.76.136:51500",
+                "http://QUOA8UU5:MCH59KAQ@91.211.35.168:46916", "http://QUOA8UU5:MCH59KAQ@91.211.35.183:46950",
+                "http://QUOA8UU5:MCH59KAQ@88.216.182.241:54869", "http://QUOA8UU5:MCH59KAQ@146.103.9.148:46802",
+                "http://QUOA8UU5:MCH59KAQ@91.211.32.134:45204", "http://QUOA8UU5:MCH59KAQ@178.208.179.115:53723",
+                "http://QUOA8UU5:MCH59KAQ@91.211.33.137:45766", "http://QUOA8UU5:MCH59KAQ@146.103.8.229:46458",
+                "http://QUOA8UU5:MCH59KAQ@91.211.34.202:46454", "http://QUOA8UU5:MCH59KAQ@91.211.34.173:46392",
+                "http://QUOA8UU5:MCH59KAQ@91.211.32.149:45238", "http://QUOA8UU5:MCH59KAQ@91.211.32.168:45276",
+                "http://QUOA8UU5:MCH59KAQ@91.211.34.177:46402", "http://QUOA8UU5:MCH59KAQ@91.211.33.226:46032",
+                "http://QUOA8UU5:MCH59KAQ@91.211.33.29:45528", "http://QUOA8UU5:MCH59KAQ@91.211.34.62:46158",
+                "http://QUOA8UU5:MCH59KAQ@91.211.32.166:45274", "http://QUOA8UU5:MCH59KAQ@91.211.35.179:46940",
+                "http://QUOA8UU5:MCH59KAQ@45.65.118.204:45406", "http://QUOA8UU5:MCH59KAQ@91.211.33.142:45778",
+                "http://QUOA8UU5:MCH59KAQ@141.11.171.163:56921", "http://QUOA8UU5:MCH59KAQ@91.211.32.212:45372",
+                "http://QUOA8UU5:MCH59KAQ@141.11.206.147:45286", "http://QUOA8UU5:MCH59KAQ@91.211.32.72:45064",
+                "http://QUOA8UU5:MCH59KAQ@91.211.35.10:46586", "http://QUOA8UU5:MCH59KAQ@93.123.100.22:46550",
+                "http://QUOA8UU5:MCH59KAQ@91.211.35.110:46722", "http://QUOA8UU5:MCH59KAQ@213.145.78.187:48420",
+                "http://QUOA8UU5:MCH59KAQ@91.211.33.246:45978", "http://QUOA8UU5:MCH59KAQ@45.158.60.231:45958",
+                "http://QUOA8UU5:MCH59KAQ@91.211.33.30:45530", "http://QUOA8UU5:MCH59KAQ@213.145.76.67:47164",
+                "http://QUOA8UU5:MCH59KAQ@91.211.35.41:46652", "http://QUOA8UU5:MCH59KAQ@146.103.9.34:46574",
+                "http://QUOA8UU5:MCH59KAQ@91.211.32.174:45292", "http://QUOA8UU5:MCH59KAQ@91.211.35.186:46956",
+                "http://316TH4F2:O5XX9KEB@91.211.32.177:45298", "http://316TH4F2:O5XX9KEB@91.211.34.73:46182",
+                "http://316TH4F2:O5XX9KEB@91.211.34.181:46410", "http://316TH4F2:O5XX9KEB@31.57.44.190:46382",
+                "http://316TH4F2:O5XX9KEB@91.211.32.208:45364", "http://316TH4F2:O5XX9KEB@91.211.35.33:46634",
+                "http://316TH4F2:O5XX9KEB@91.211.34.196:46442", "http://316TH4F2:O5XX9KEB@91.211.33.215:45928",
+                "http://316TH4F2:O5XX9KEB@91.211.35.126:46828", "http://316TH4F2:O5XX9KEB@91.211.34.209:46468",
+                "http://316TH4F2:O5XX9KEB@91.211.32.62:46698", "http://316TH4F2:O5XX9KEB@91.211.34.7:46046",
+                "http://316TH4F2:O5XX9KEB@213.145.72.236:46486", "http://316TH4F2:O5XX9KEB@91.211.35.204:46992",
+                "http://316TH4F2:O5XX9KEB@213.145.76.150:47330", "http://316TH4F2:O5XX9KEB@91.211.32.247:45450",
+                "http://316TH4F2:O5XX9KEB@91.211.34.188:46426", "http://316TH4F2:O5XX9KEB@91.211.33.120:45728",
+                "http://316TH4F2:O5XX9KEB@31.57.44.164:46330", "http://316TH4F2:O5XX9KEB@213.145.76.18:47066",
+                "http://316TH4F2:O5XX9KEB@88.216.182.112:54482", "http://316TH4F2:O5XX9KEB@91.211.32.32:46008",
+                "http://316TH4F2:O5XX9KEB@91.211.32.129:45196", "http://316TH4F2:O5XX9KEB@91.211.33.107:45700",
+                "http://316TH4F2:O5XX9KEB@91.211.33.76:45632", "http://316TH4F2:O5XX9KEB@91.211.33.71:45622",
+                "http://316TH4F2:O5XX9KEB@91.211.33.48:45574", "http://316TH4F2:O5XX9KEB@91.211.33.56:45588",
+                "http://316TH4F2:O5XX9KEB@82.29.111.238:47996", "http://316TH4F2:O5XX9KEB@91.211.33.179:45860",
+                "http://316TH4F2:O5XX9KEB@91.211.32.236:45428", "http://316TH4F2:O5XX9KEB@91.211.33.139:45770",
+                "http://316TH4F2:O5XX9KEB@146.103.8.15:46030", "http://316TH4F2:O5XX9KEB@91.211.34.88:46214",
+                "http://316TH4F2:O5XX9KEB@91.211.34.190:46430", "http://316TH4F2:O5XX9KEB@91.211.35.39:46648",
+                "http://316TH4F2:O5XX9KEB@82.29.110.139:47290", "http://316TH4F2:O5XX9KEB@91.211.35.227:47042",
+                "http://316TH4F2:O5XX9KEB@91.211.34.74:46110", "http://316TH4F2:O5XX9KEB@91.211.34.36:46106",
+                "http://316TH4F2:O5XX9KEB@91.211.32.192:45334", "http://316TH4F2:O5XX9KEB@91.211.33.11:45492",
+                "http://316TH4F2:O5XX9KEB@91.211.32.68:46868", "http://316TH4F2:O5XX9KEB@91.211.34.6:46044",
+                "http://316TH4F2:O5XX9KEB@91.211.32.170:45280", "http://316TH4F2:O5XX9KEB@5.253.66.104:46270",
+                "http://316TH4F2:O5XX9KEB@91.211.34.201:46452", "http://316TH4F2:O5XX9KEB@141.11.55.93:48708",
+                "http://316TH4F2:O5XX9KEB@213.145.72.6:46026", "http://316TH4F2:O5XX9KEB@91.211.32.69:46926",
+            ]
+            
+            import random
+            random_proxy = random.choice(free_proxies)
+            
+            logger.info(f"🔄 Changing proxy for {user_id} to random...")
+            
+            # Використати update_profile_proxy
+            success = self.update_profile_proxy(user_id, random_proxy)
+            
+            if success:
+                logger.info(f"✓ Proxy changed successfully for {user_id}")
+                return True
+            else:
+                logger.warning(f"✗ Failed to change proxy for {user_id}")
+                return False
+                
+        except Exception as e:
+            logger.error(f"Error changing proxy: {e}")
+            return False
 
     def stop_profile(self, user_id: str) -> bool:
         """Close browser profile"""

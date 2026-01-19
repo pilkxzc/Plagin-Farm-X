@@ -37,6 +37,7 @@ class TelegramMessage:
     date: datetime
     x_links: List[str] = field(default_factory=list)
     link_ratios: Dict[str, Dict[str, int]] = field(default_factory=dict)  # URL -> {action: ratio%}
+    link_overrides: Dict[str, Dict[str, Any]] = field(default_factory=dict)  # URL -> {accounts_override, actions_list, counts}
     thread_id: Optional[int] = None  # For topic/thread filtering
     
     def to_dict(self) -> Dict[str, Any]:
@@ -49,7 +50,8 @@ class TelegramMessage:
             "date": self.date.isoformat() if self.date else None,
             "x_links": self.x_links,
             "thread_id": self.thread_id,
-            "link_ratios": self.link_ratios
+            "link_ratios": self.link_ratios,
+            "link_overrides": self.link_overrides
         }
 
 
@@ -118,53 +120,230 @@ class TelegramBotManager:
         # Load history on init
         self._load_history()
     
+    def validate_ratio_format(self, text: str) -> Dict[str, Any]:
+        """
+        Validate ratio format and return detailed result.
+        Format: view:like:retweet:comment URL
+        Numbers are ABSOLUTE counts, not percentages!
+        
+        Example: 100:30:0:0 https://x.com/user/status/123
+        - Opens 100 profiles (max of all numbers)
+        - All 100 do VIEW
+        - 30 of them do LIKE
+        - 0 retweet, 0 comment
+        
+        Returns: {
+            'valid': bool,
+            'error': str or None,
+            'help': str or None,
+            'parsed': list of parsed items or None,
+            'accounts_count': int (max number from format)
+        }
+        """
+        if not text:
+            return {
+                'valid': False,
+                'error': '❌ Пусте повідомлення',
+                'help': None,
+                'parsed': None
+            }
+        
+        text = text.strip()
+        
+        # Check for X.com/Twitter URL
+        url_pattern = r'https?://(?:twitter\.com|x\.com)/\S+'
+        has_url = bool(re.search(url_pattern, text, re.IGNORECASE))
+        
+        if not has_url:
+            return {
+                'valid': False,
+                'error': '❌ Не знайдено посилання на X.com/Twitter',
+                'help': '💡 Формат: `view:like:retweet:comment URL`\nПриклад: `100:30:0:0 https://x.com/user/status/123`\n(100 переглядів, 30 лайків)',
+                'parsed': None
+            }
+        
+        # Check for ratio pattern: view:like:retweet:comment URL
+        ratio_pattern = r'(\d+):(\d+):(\d+):(\d+)\s*(https?://(?:twitter\.com|x\.com)/\S+)'
+        matches = re.findall(ratio_pattern, text, re.IGNORECASE)
+        
+        if not matches:
+            # URL found but no ratios - check if partial ratio format
+            partial_ratio = re.search(r'(\d+):(\d+)', text)
+            if partial_ratio:
+                return {
+                    'valid': False,
+                    'error': '❌ Неповний формат',
+                    'help': '💡 Потрібно 4 числа через двокрапку:\n`view:like:retweet:comment`\n\nПриклад: `100:30:0:0 https://x.com/...`\n\n📊 Числа = кількість профілів:\n• 1-е = переглядів\n• 2-е = лайків\n• 3-е = ретвітів\n• 4-е = коментарів',
+                    'parsed': None
+                }
+            else:
+                # Just URL without ratios - use monitor settings
+                urls = re.findall(url_pattern, text, re.IGNORECASE)
+                return {
+                    'valid': True,
+                    'error': None,
+                    'help': None,
+                    'parsed': [{'url': url, 'ratios': {}, 'has_custom_ratios': False, 'accounts_override': None} for url in urls],
+                    'accounts_override': None
+                }
+        
+        # Validate each match
+        parsed = []
+        errors = []
+        
+        for match in matches:
+            view_count = int(match[0])
+            like_count = int(match[1])
+            retweet_count = int(match[2])
+            comment_count = int(match[3])
+            url = match[4]
+            
+            # Clean URL
+            url = re.sub(r'[.,!?;]+$', '', url)
+            
+            # Max number = total profiles to open
+            max_count = max(view_count, like_count, retweet_count, comment_count)
+            
+            if max_count == 0:
+                errors.append('❌ Всі числа = 0, нічого не буде виконано')
+                continue
+            
+            if max_count > 500:
+                errors.append(f'❌ Забагато профілів: {max_count} (макс 500)')
+                continue
+            
+            # Calculate percentages based on max_count
+            # These will be used to decide which accounts do which action
+            ratios = {}
+            actions = []
+            actions_list = []
+            
+            if view_count > 0:
+                ratio = int((view_count / max_count) * 100)
+                ratios['view'] = ratio
+                actions.append(f'👁 {view_count} переглядів')
+                actions_list.append('view')
+            if like_count > 0:
+                ratio = int((like_count / max_count) * 100)
+                ratios['like'] = ratio
+                actions.append(f'❤️ {like_count} лайків')
+                actions_list.append('like')
+            if retweet_count > 0:
+                ratio = int((retweet_count / max_count) * 100)
+                ratios['retweet'] = ratio
+                actions.append(f'🔄 {retweet_count} ретвітів')
+                actions_list.append('retweet')
+            if comment_count > 0:
+                ratio = int((comment_count / max_count) * 100)
+                ratios['comment'] = ratio
+                actions.append(f'💬 {comment_count} коментів')
+                actions_list.append('comment')
+            
+            parsed.append({
+                'url': url,
+                'ratios': ratios,
+                'has_custom_ratios': True,
+                'accounts_override': max_count,  # Override monitor's account count
+                'actions_list': actions_list,
+                'actions_summary': actions,
+                'counts': {
+                    'view': view_count,
+                    'like': like_count,
+                    'retweet': retweet_count,
+                    'comment': comment_count,
+                    'total': max_count
+                }
+            })
+        
+        if errors:
+            return {
+                'valid': False,
+                'error': '\n'.join(errors),
+                'help': '💡 Формат: `view:like:retweet:comment URL`\nЧисла = кількість профілів\n\nПриклад: `100:30:0:0 https://x.com/...`\n(100 переглядів, 30 лайків)',
+                'parsed': None
+            }
+        
+        return {
+            'valid': True,
+            'error': None,
+            'help': None,
+            'parsed': parsed
+        }
+    
     def extract_link_with_ratios(self, text: str) -> List[Dict[str, Any]]:
         """
-        Extract X.com links with optional ratio prefixes.
-        Format: likes:views:retweets:comments URL
-        Example: 20:80:0:0 https://x.com/user/status/123
+        Extract X.com links with optional count prefixes.
+        Format: view:like:retweet:comment URL
+        Numbers are ABSOLUTE counts!
         
-        Returns: List of dicts with 'url' and 'ratios' keys
+        Example: 100:30:0:0 https://x.com/user/status/123
+        - Opens 100 profiles (max number)
+        - All 100 view, 30 like
+        
+        Returns: List of dicts with 'url', 'ratios', 'accounts_override', 'actions_list'
         """
         if not text:
             return []
         
         results = []
         
-        # Pattern for ratios + URL: "number:number:number:number URL"
+        # Pattern for counts + URL: "number:number:number:number URL"
         ratio_pattern = r'(\d+):(\d+):(\d+):(\d+)\s*(https?://(?:twitter\.com|x\.com)/\S+)'
         
-        # Find all ratio + URL combinations
+        # Find all count + URL combinations
         ratio_matches = re.findall(ratio_pattern, text, re.IGNORECASE)
         processed_urls = set()
         
         for match in ratio_matches:
-            like_ratio = int(match[0])
-            view_ratio = int(match[1])
-            retweet_ratio = int(match[2])
-            comment_ratio = int(match[3])
+            view_count = int(match[0])
+            like_count = int(match[1])
+            retweet_count = int(match[2])
+            comment_count = int(match[3])
             url = match[4]
             
             # Clean URL (remove trailing punctuation)
             url = re.sub(r'[.,!?;]+$', '', url)
             
+            # Max count = total profiles to use
+            max_count = max(view_count, like_count, retweet_count, comment_count)
+            
+            if max_count == 0:
+                continue
+            
+            # Calculate ratios (percentages) for each action
             ratios = {}
-            if view_ratio > 0:
-                ratios['view'] = view_ratio
-            if like_ratio > 0:
-                ratios['like'] = like_ratio
-            if retweet_ratio > 0:
-                ratios['retweet'] = retweet_ratio
-            if comment_ratio > 0:
-                ratios['comment'] = comment_ratio
+            actions_list = []
+            
+            if view_count > 0:
+                ratios['view'] = int((view_count / max_count) * 100)
+                actions_list.append('view')
+            if like_count > 0:
+                ratios['like'] = int((like_count / max_count) * 100)
+                actions_list.append('like')
+            if retweet_count > 0:
+                ratios['retweet'] = int((retweet_count / max_count) * 100)
+                actions_list.append('retweet')
+            if comment_count > 0:
+                ratios['comment'] = int((comment_count / max_count) * 100)
+                actions_list.append('comment')
             
             results.append({
                 'url': url,
-                'ratios': ratios
+                'ratios': ratios,
+                'accounts_override': max_count,
+                'actions_list': actions_list,
+                'counts': {
+                    'view': view_count,
+                    'like': like_count,
+                    'retweet': retweet_count,
+                    'comment': comment_count
+                }
             })
             processed_urls.add(url)
             
-            logger.info(f"📊 Parsed ratios for {url}: like={like_ratio}%, view={view_ratio}%, retweet={retweet_ratio}%, comment={comment_ratio}%")
+            logger.info(f"📊 Parsed counts for {url}: view={view_count}, like={like_count}, rt={retweet_count}, comment={comment_count} -> {max_count} profiles")
+        
+        # Also find regular URLs without ratios
         
         # Also find regular URLs without ratios
         regular_links = self.extract_x_links(text)
@@ -224,6 +403,11 @@ class TelegramBotManager:
                             title=chat.get("title", f"Chat {chat_id}"),
                             type=chat.get("type", "private")
                         )
+                        # Load active thread for this chat
+                        active_thread = chat.get("active_thread_id")
+                        if active_thread is not None:
+                            self.active_thread_ids[int(chat_id)] = active_thread
+                            logger.info(f"Restored thread filter for chat {chat_id}: thread {active_thread}")
                 logger.info(f"Loaded {len(self.chats)} chats from history")
             
             # Load messages
@@ -288,6 +472,39 @@ class TelegramBotManager:
                 )
             except Exception as e:
                 logger.debug(f"Failed to save message: {e}")
+    
+    async def _async_save_active_thread(self, chat_id: int, thread_id: Optional[int]) -> None:
+        """Save active thread ID for a chat to server"""
+        try:
+            timeout = aiohttp.ClientTimeout(total=5)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                await session.post(
+                    f"{self.api_url}/api/telegram/chats/{chat_id}/active-thread",
+                    json={"active_thread_id": thread_id}
+                )
+                logger.info(f"💾 Saved active thread {thread_id} for chat {chat_id}")
+        except Exception as e:
+            logger.error(f"Failed to save active thread: {e}")
+    
+    def _save_active_thread(self, chat_id: int, thread_id: Optional[int]) -> None:
+        """Save active thread to server (fire and forget async)"""
+        if self.event_loop and self.event_loop.is_running():
+            asyncio.run_coroutine_threadsafe(
+                self._async_save_active_thread(chat_id, thread_id),
+                self.event_loop
+            )
+        else:
+            # Fallback to sync
+            import requests
+            try:
+                requests.post(
+                    f"{self.api_url}/api/telegram/chats/{chat_id}/active-thread",
+                    json={"active_thread_id": thread_id},
+                    timeout=5
+                )
+                logger.info(f"💾 Saved active thread {thread_id} for chat {chat_id}")
+            except Exception as e:
+                logger.error(f"Failed to save active thread: {e}")
     
     async def _async_save_chat(self, chat: ChatInfo) -> None:
         """Save a chat to server asynchronously"""
@@ -369,6 +586,9 @@ class TelegramBotManager:
             )
             self.application.add_handler(
                 CommandHandler("status", self._handle_status)
+            )
+            self.application.add_handler(
+                CommandHandler("help", self._handle_help)
             )
             
             # Initialize and start application
@@ -484,6 +704,9 @@ class TelegramBotManager:
         # Store active thread for this chat
         self.active_thread_ids[chat.id] = thread_id
         
+        # Save to server for persistence
+        self._save_active_thread(chat.id, thread_id)
+        
         # Update chat info
         if chat.id not in self.chats:
             self.chats[chat.id] = ChatInfo(
@@ -541,6 +764,8 @@ class TelegramBotManager:
         # Remove active thread filter for this chat
         if chat.id in self.active_thread_ids:
             del self.active_thread_ids[chat.id]
+            # Save to server
+            self._save_active_thread(chat.id, None)
         
         response = "🔄 **Фільтр гілки скинуто!**\n\n"
         
@@ -594,8 +819,58 @@ class TelegramBotManager:
         response += f"\n**Команди:**\n"
         response += f"• `/ping` - встановити цю гілку активною\n"
         response += f"• `/reset` - скинути фільтр\n"
+        response += f"• `/help` - формат накрутки\n"
         
         await message.reply_text(response, parse_mode="Markdown")
+    
+    async def _handle_help(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Handle /help command - explain ratio format"""
+        message = update.message or update.channel_post
+        if not message:
+            return
+        
+        thread_id = getattr(message, 'message_thread_id', None)
+        
+        help_text = """📚 *Формат накрутки*
+
+🔢 *Структура:* `view:like:retweet:comment URL`
+
+📝 *Приклади:*
+• `100:30:0:0 https://x.com/...`
+  👁 100 переглядів, ❤️ 30 лайків
+  _(відкриє 100 профілів, 30 з них лайкнуть)_
+
+• `50:50:10:0 https://x.com/...`
+  👁 50 переглядів, ❤️ 50 лайків, 🔄 10 ретвітів
+  _(відкриє 50 профілів)_
+
+• `200:0:0:0 https://x.com/...`
+  👁 200 переглядів (без лайків)
+
+📊 *Числа = кількість профілів:*
+• 1-е = скільки переглянуть
+• 2-е = скільки лайкнуть
+• 3-е = скільки ретвітнуть
+• 4-е = скільки прокоментують
+
+⚙️ *Як це працює:*
+• Найбільше число = скільки профілів відкриється
+• Менші числа = скільки з них зроблять дію
+• 0 = дія не виконується
+• Без чисел = налаштування з монітора
+
+❓ *Команди:*
+• `/ping` - фільтр гілки
+• `/reset` - скинути фільтр
+• `/status` - статус
+• `/help` - ця довідка"""
+
+        await self.send_reply(
+            chat_id=message.chat.id,
+            text=help_text,
+            reply_to_message_id=message.message_id,
+            message_thread_id=thread_id
+        )
     
     async def _handle_message(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         """Handle incoming text messages"""
@@ -622,18 +897,48 @@ class TelegramBotManager:
         # Get thread ID if this is a topic/reply message
         thread_id = getattr(message, 'message_thread_id', None)
         
-        # Check if this chat has an active thread set (from /ping)
+        # CRITICAL: Check thread filter BEFORE any processing
         if chat.id in self.active_thread_ids:
             active_thread = self.active_thread_ids[chat.id]
-            # If active thread is set and current message is NOT from that thread, skip
+            logger.info(f"🔍 Thread filter CHECK: chat={chat.id}, active={active_thread}, current={thread_id}")
+            
+            # If active thread is set and current message is NOT from that thread, SKIP IMMEDIATELY
             if active_thread is not None and thread_id != active_thread:
-                logger.info(f"⏭ Skipping message from thread {thread_id} (not active thread {active_thread})")
+                logger.warning(f"⛔ BLOCKED: Message from thread {thread_id} (active thread is {active_thread})")
                 return
             elif active_thread is not None:
-                logger.info(f"✓ Message from active thread {thread_id}")
+                logger.info(f"✅ ALLOWED: Message from active thread {thread_id}")
+        else:
+            logger.info(f"⚠️ No thread filter for chat {chat.id}, processing ALL threads (current: {thread_id})")
+        
+        # First validate the ratio format if it looks like user is trying to use it
+        text = message.text or ""
+        
+        # Detect if user is trying to use ratio format (has : and numbers)
+        looks_like_ratio_format = bool(re.search(r'\d+:\d+', text))
+        
+        # Validate format
+        validation = self.validate_ratio_format(text)
+        
+        # If user tried to use ratio format but it's invalid, send error
+        if looks_like_ratio_format and not validation['valid']:
+            error_msg = validation['error']
+            help_msg = validation.get('help', '')
+            
+            response = f"{error_msg}\n\n{help_msg}" if help_msg else error_msg
+            
+            try:
+                await self.send_reply(
+                    chat_id=chat.id,
+                    text=response,
+                    reply_to_message_id=message.message_id,
+                    message_thread_id=thread_id
+                )
+            except Exception as e:
+                logger.warning(f"Failed to send validation error: {e}")
+            return
         
         # Extract X.com links with ratios
-        text = message.text or ""
         links_with_ratios = self.extract_link_with_ratios(text)
         
         # Legacy format for backward compatibility
@@ -651,10 +956,22 @@ class TelegramBotManager:
         elif message.sender_chat:
             sender_name = message.sender_chat.title or "Channel"
         
-        # Build ratios dict: {url: {action: ratio}}
+        # Build ratios dict: {url: {action: ratio%}}
         link_ratios = {}
+        # Build overrides dict: {url: {accounts_override, actions_list, counts}}
+        link_overrides = {}
+        
         for item in links_with_ratios:
-            link_ratios[item['url']] = item['ratios']
+            url = item['url']
+            link_ratios[url] = item.get('ratios', {})
+            
+            # Store overrides if present (from custom format)
+            if item.get('accounts_override') or item.get('actions_list') or item.get('counts'):
+                link_overrides[url] = {
+                    'accounts_override': item.get('accounts_override'),
+                    'actions_list': item.get('actions_list', []),
+                    'counts': item.get('counts', {})
+                }
         
         tg_message = TelegramMessage(
             message_id=message.message_id,
@@ -665,7 +982,8 @@ class TelegramBotManager:
             date=message.date,
             x_links=x_links,
             thread_id=thread_id,
-            link_ratios=link_ratios
+            link_ratios=link_ratios,
+            link_overrides=link_overrides
         )
         
         # Store message
@@ -683,8 +1001,8 @@ class TelegramBotManager:
         # Log if has X links and send immediate acknowledgment
         if x_links:
             logger.info(f"Found {len(x_links)} X.com links in message from {sender_name}")
-            # Send immediate acknowledgment
-            await self._send_link_acknowledgment(message, x_links)
+            # Send immediate acknowledgment with ratio info
+            await self._send_link_acknowledgment(message, x_links, link_ratios)
     
     async def _handle_media(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         """Handle media messages (check captions for links)"""
@@ -754,7 +1072,7 @@ class TelegramBotManager:
                 await self._send_link_acknowledgment(message, x_links)
     
     async def send_reply(self, chat_id: int, text: str, reply_to_message_id: int = None, 
-                         parse_mode: str = "Markdown") -> Optional[int]:
+                         parse_mode: str = "Markdown", message_thread_id: int = None) -> Optional[int]:
         """
         Send a reply message to a chat.
         
@@ -763,11 +1081,12 @@ class TelegramBotManager:
             text: The message text
             reply_to_message_id: Optional message ID to reply to
             parse_mode: Parse mode for formatting (Markdown/HTML)
+            message_thread_id: Optional thread ID for topic-based chats
             
         Returns:
             Message ID if sent successfully, None otherwise
         """
-        logger.info(f"send_reply called: chat={chat_id}, is_running={self.is_running}")
+        logger.info(f"send_reply called: chat={chat_id}, thread={message_thread_id}, is_running={self.is_running}")
         
         if not self.bot or not self.is_running:
             logger.warning(f"Cannot send reply: bot={bool(self.bot)}, is_running={self.is_running}")
@@ -778,9 +1097,10 @@ class TelegramBotManager:
                 chat_id=chat_id,
                 text=text,
                 reply_to_message_id=reply_to_message_id,
-                parse_mode=parse_mode
+                parse_mode=parse_mode,
+                message_thread_id=message_thread_id
             )
-            logger.info(f"Sent message to chat {chat_id}, got message_id={msg.message_id}")
+            logger.info(f"Sent message to chat {chat_id}, thread {message_thread_id}, got message_id={msg.message_id}")
             return msg.message_id
         except Exception as e:
             logger.error(f"Failed to send reply: {e}")
@@ -851,10 +1171,12 @@ class TelegramBotManager:
             finally:
                 loop.close()
     
-    async def _send_link_acknowledgment(self, message, x_links: List[str]) -> None:
+    async def _send_link_acknowledgment(self, message, x_links: List[str], link_ratios: Dict = None) -> None:
         """Send acknowledgment when X.com link is detected (only if NOT monitored)"""
         
         chat_id = message.chat.id
+        thread_id = getattr(message, 'message_thread_id', None)
+        text = message.text or ""
         
         try:
             # Wait a bit for GUI to check and potentially create execution
@@ -889,17 +1211,34 @@ class TelegramBotManager:
                 logger.info(f"Link in monitored chat {chat_id}, GUI will handle response")
                 return
             
-            # Not monitored - send "not configured" message
+            # Not monitored - send "not configured" message with ratio info if present
             links_count = len(x_links)
             links_text = x_links[0][:50] + "..." if len(x_links[0]) > 50 else x_links[0]
             if links_count > 1:
                 links_text += f" (+{links_count - 1} more)"
             
             msg = f"🔗 *X.com посилання виявлено!*\n\n📎 `{links_text}`\n\n"
+            
+            # Add ratio info if custom ratios were specified
+            if link_ratios:
+                for url, ratios in link_ratios.items():
+                    if ratios:
+                        msg += "📊 *Налаштування накрутки:*\n"
+                        if 'like' in ratios:
+                            msg += f"  ❤️ Лайки: {ratios['like']}%\n"
+                        if 'view' in ratios:
+                            msg += f"  👁 Перегляди: {ratios['view']}%\n"
+                        if 'retweet' in ratios:
+                            msg += f"  🔄 Ретвіти: {ratios['retweet']}%\n"
+                        if 'comment' in ratios:
+                            msg += f"  💬 Коменти: {ratios['comment']}%\n"
+                        msg += "\n"
+                        break  # Show only first URL ratios
+            
             msg += "ℹ️ Авто-виконання не налаштовано для цього чату.\n"
             msg += "Налаштуйте моніторинг в GUI → Telegram → ⚙️ Monitor"
             
-            await self.send_reply(chat_id, msg, message.message_id)
+            await self.send_reply(chat_id, msg, message.message_id, message_thread_id=thread_id)
             
         except Exception as e:
             logger.warning(f"Failed to send link acknowledgment: {e}")
