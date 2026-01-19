@@ -3908,9 +3908,9 @@
       "status": "active",
       "adspower_profile_id": "kyowibw",
       "profile_number": 249,
-      "last_used": "2026-01-07T13:31:03.027659",
-      "today_uses": 0,
-      "total_uses": 7,
+      "last_used": "2026-01-19T20:50:15.463019",
+      "today_uses": 1,
+      "total_uses": 8,
       "executed_links": [
         "https://x.com/megymin_xz/status/2008480448691740980",
         "https://x.com/megymin_xz/status/2008755865848025215?s=20",
@@ -3918,7 +3918,8 @@
         "https://x.com/minorilovesyou_/status/2008803030947557740",
         "https://x.com/VanLav06000598/status/2008808558918594738",
         "https://x.com/_BoBeHOP_/status/2008821520999886930",
-        "https://x.com/ArumBeadlesX"
+        "https://x.com/ArumBeadlesX",
+        "https://x.com/megymin_xz/status/2013156934367556013"
       ]
     },
     "669ec588b0b03542257469c85a2eb4c950c0138ff0775b36028af83d57ac89b2": {
@@ -4062,63 +4063,7 @@
   },
   "tasks": {},
   "executions": {},
-  "link_executions": {
-    "8810dfa6-f95": {
-      "id": "8810dfa6-f95",
-      "link": "https://x.com/megymin_xz/status/2013156934367556013",
-      "actions": [
-        "view",
-        "like"
-      ],
-      "action_ratios": {
-        "view": 100,
-        "like": 50
-      },
-      "source": "telegram",
-      "source_chat_id": -1003574662685,
-      "source_message": "80:40:0:0 https://x.com/megymin_xz/status/2013156934367556013",
-      "preset_id": null,
-      "accounts_count": 80,
-      "accounts_mode": "random",
-      "delay_min": 5,
-      "delay_max": 30,
-      "status": "running",
-      "created_at": "2026-01-19T20:38:24.405889",
-      "started_at": "2026-01-19T20:38:24.477377",
-      "completed_at": null,
-      "executed_accounts": [
-        "ba6782a945c737b54e4bc52539203d28874120024212d4c592faa5d26fae18df",
-        "99dcfc3d3b699b2419490c9e3312b2c4752e21499cbc4e7e470ef66aefe66251",
-        "4fbd74e05876671c2e1d38f89c015a0eff080f6ceb2438a8dc6a1998ccba3444",
-        "0f7ffdc6db9015eb97b961413c56a227f5ee785cbe0b0fa353e0a97c8002a399",
-        "b57d777fd06ef7841d8468e69cc135ac4b295bde607de2db0e317f6d2c97725b",
-        "b3ee4e45e327b8630a3f117cebf33f40f3f455b9720c24159ab6df8911a2835c",
-        "6d342169fc22e5c90fe58b770c9ec291b167141e9acb4087cfc1f70088e7ea1e",
-        "22e73b230c01866b297ba71b826ac78f1a13570c3920094bc55ffb513f59793c",
-        "223cdfefcf19dc793d52a20debfce2061c7c03182f4f8fb4a383a5e14c95fb9f",
-        "be22b36182ba4b94cfa98d2d0da7d3951616bed7f546669dc71a71aa96bef49c",
-        "4333ac61a4833557f9dfe0fc70b5ac33848fe5531e2e5584433e1364682268cd"
-      ],
-      "failed_accounts": [],
-      "current_account": "4333ac61a4833557f9dfe0fc70b5ac33848fe5531e2e5584433e1364682268cd",
-      "logs": [
-        "Started execution for https://x.com/megymin_xz/status/2013156934367556013",
-        "Processing account 1/80: @anna000_bel",
-        "Processing account 2/80: @CevallosMariia",
-        "Processing account 3/80: @HammyAntisocial",
-        "Processing account 4/80: @VanLav06000598",
-        "Processing account 5/80: @KevinKev710",
-        "Processing account 6/80: @daniloocm",
-        "Processing account 7/80: @spider68465",
-        "Processing account 8/80: @SocialGoSupport",
-        "Processing account 9/80: @frarrno1",
-        "Processing account 10/80: @coleenwebster",
-        "Processing account 11/80: @emeli_mag"
-      ],
-      "error": null,
-      "progress_message_id": 16
-    }
-  },
+  "link_executions": {},
   "execution_settings": {
     "max_daily_uses_per_account": 15,
     "max_concurrent_browsers": 2,
