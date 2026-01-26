@@ -84,12 +84,12 @@ class Account(BaseModel):
 
 class ExecutionSettings(BaseModel):
     """Global settings for task execution"""
-    max_daily_uses_per_account: int = 10  # Max times an account can be used per day
-    max_concurrent_browsers: int = 3  # Max browsers open at once
-    delay_between_accounts_min: int = 5  # Seconds between account switches
-    delay_between_accounts_max: int = 15
-    delay_between_actions_min: int = 2  # Seconds between actions in same browser
-    delay_between_actions_max: int = 5
+    max_daily_uses_per_account: int = 15  # Max times an account can be used per day
+    max_concurrent_browsers: int = 5  # Max browsers open at once (optimized for performance)
+    delay_between_accounts_min: int = 3  # Seconds between account switches (reduced for speed)
+    delay_between_accounts_max: int = 10
+    delay_between_actions_min: int = 1  # Seconds between actions in same browser (reduced)
+    delay_between_actions_max: int = 3
     close_browser_after_action: bool = True  # Close browser after each action
     one_account_one_link: bool = True  # Each account can only process a link once
 
@@ -487,7 +487,19 @@ async def execute_link_actions(execution_id: str) -> None:
         
         # Start from where we left off
         start_idx = len(already_processed)
-        
+
+        # Pre-calculate deterministic action assignments for each account
+        # Instead of random chance, we calculate exactly how many accounts do each action
+        action_counts = {}  # action -> number of accounts that should do this action
+        action_ratios = execution.action_ratios or {}
+
+        for action in execution.actions:
+            action_lower = action.lower()
+            ratio = action_ratios.get(action_lower, 100)  # Default 100%
+            # Calculate how many accounts should do this action (deterministic)
+            action_counts[action_lower] = int(total_accounts * ratio / 100)
+            logger.info(f"Action {action_lower}: {action_counts[action_lower]}/{total_accounts} accounts (ratio {ratio}%)")
+
         for idx, acc in enumerate(accounts, start_idx + 1):
             if not ads_client:
                 await broadcast_log("❌ AdsPower not configured")
@@ -600,17 +612,18 @@ async def execute_link_actions(execution_id: str) -> None:
                         except:
                             await asyncio.sleep(3)  # Extra wait if tweet not found immediately
                         
-                        # Perform actions based on ratios
-                        # action_ratios = {"view": 100, "like": 50} means 100% do view, 50% do like
-                        action_ratios = execution.action_ratios or {}
-                        
+                        # Perform actions based on DETERMINISTIC distribution
+                        # action_counts was pre-calculated: {action: count_of_accounts}
+                        # idx is the current account number (1-indexed)
+                        # If idx <= action_counts[action], this account does the action
+
                         for action in execution.actions:
                             action_lower = action.lower()
-                            
-                            # Check if this account should do this action based on ratio
-                            ratio = action_ratios.get(action_lower, 100)  # Default 100%
-                            if ratio < 100 and random.randint(1, 100) > ratio:
-                                await broadcast_log(f"  ⏭ Skipping {action} (ratio: {ratio}%)")
+
+                            # Deterministic check: only first N accounts do this action
+                            accounts_for_action = action_counts.get(action_lower, total_accounts)
+                            if idx > accounts_for_action:
+                                await broadcast_log(f"  ⏭ Skipping {action} (account {idx} > {accounts_for_action})")
                                 continue
                             
                             try:
@@ -817,10 +830,11 @@ async def send_telegram_completion(execution: LinkExecution) -> None:
         logger.info(f"Not all related executions completed yet for {execution.id}")
         return
     
-    # Calculate totals
+    # Calculate totals - use ACTUAL processed accounts, not requested count
     total_success = sum(len(e.executed_accounts) for e in related_executions)
     total_failed = sum(len(e.failed_accounts) for e in related_executions)
-    total_accounts = execution.accounts_count  # Same for all
+    # Total is actual processed (success + failed), not requested count
+    total_accounts = total_success + total_failed
     
     # Calculate time taken (use first started -> last completed)
     try:
@@ -923,14 +937,15 @@ async def send_telegram_failure(execution: LinkExecution, error: str) -> None:
     
     link_short = execution.link.split("/")[-1][:20] if "/" in execution.link else execution.link[:30]
     
-    # Calculate totals
+    # Calculate totals - use ACTUAL processed accounts
     total_success = sum(len(e.executed_accounts) for e in related_executions)
     total_failed = sum(len(e.failed_accounts) for e in related_executions)
-    total_accounts = execution.accounts_count
-    
-    # Show partial progress if any
     done = total_success + total_failed
-    progress_pct = int((done / total_accounts) * 100) if total_accounts > 0 else 0
+    # Use actual processed count for display, not requested count
+    total_accounts = done if done > 0 else execution.accounts_count
+
+    # Show partial progress - 100% if anything was processed
+    progress_pct = 100 if done > 0 else 0
     filled = int(progress_pct / 10)
     bar = "▓" * filled + "░" * (10 - filled)
     
@@ -4736,15 +4751,20 @@ class GuiApp:
         except Exception as e:
             self._log(f"Failed to send TG reply: {e}")
     
-    def _send_initial_progress(self, chat_id: int, message_id: int, settings: dict, 
+    def _send_initial_progress(self, chat_id: int, message_id: int, settings: dict,
                                 queue_info: dict, created_executions: list, thread_id: int = None) -> None:
         """Send ONE initial progress message for ALL executions from the same link"""
         if not self.tg_bot_manager or not created_executions:
             return
-        
-        actions = settings.get("actions", ["like"])
-        ratios = settings.get("action_ratios", {})
-        
+
+        # Use first execution's data (not monitor settings!) for accurate display
+        first_exec = created_executions[0]
+
+        # Get actions and ratios from EXECUTION data, not monitor settings
+        actions = first_exec.get("actions", settings.get("actions", ["like"]))
+        ratios = first_exec.get("action_ratios", settings.get("action_ratios", {}))
+        total_accounts = first_exec.get("accounts_count", settings.get("accounts_count", 5))
+
         # Build actions string with ratios
         action_strs = []
         action_emojis = {"like": "❤️", "view": "👁", "retweet": "🔄", "comment": "💬"}
@@ -4755,11 +4775,9 @@ class GuiApp:
                 action_strs.append(f"{emoji} {action} {ratio}%")
             else:
                 action_strs.append(f"{emoji} {action}")
-        
-        # Use first execution's link (all should be same link)
-        first_exec = created_executions[0]
+
+        # Get link short name
         link_short = first_exec["link"].split("/")[-1][:20] if "/" in first_exec["link"] else first_exec["link"][:25]
-        total_accounts = first_exec.get("accounts_count", 5)
         
         # Build ONE message for all actions
         if queue_info["pending_count"] > 1:

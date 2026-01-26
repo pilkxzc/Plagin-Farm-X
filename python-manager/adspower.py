@@ -496,7 +496,7 @@ class AdsPowerClient:
         """
         try:
             if proxy_string:
-                proxy_config = self.parse_proxy_string(proxy_string)
+                proxy_config = self._parse_proxy_string(proxy_string)
                 if not proxy_config:
                     logger.warning(f"Invalid proxy format: {proxy_string}")
                     return False
@@ -513,7 +513,7 @@ class AdsPowerClient:
             }
             
             response = requests.post(
-                f"{self.base_url}/api/v1/user/update",
+                f"{self.api_url}/api/v1/user/update",
                 json=payload,
                 timeout=10
             )

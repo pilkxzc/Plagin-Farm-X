@@ -23,6 +23,15 @@ from telegram.ext import (
     ContextTypes,
 )
 
+# Import admin commands (will register them on bot start)
+try:
+    from admin_commands import register_admin_commands, get_admin_manager
+    ADMIN_COMMANDS_AVAILABLE = True
+except ImportError:
+    ADMIN_COMMANDS_AVAILABLE = False
+    register_admin_commands = None
+    get_admin_manager = None
+
 logger = logging.getLogger(__name__)
 
 
@@ -590,7 +599,15 @@ class TelegramBotManager:
             self.application.add_handler(
                 CommandHandler("help", self._handle_help)
             )
-            
+
+            # Register admin commands (from admin_commands.py)
+            if ADMIN_COMMANDS_AVAILABLE and register_admin_commands:
+                try:
+                    register_admin_commands(self.application)
+                    logger.info("Admin commands module loaded successfully")
+                except Exception as e:
+                    logger.warning(f"Failed to load admin commands: {e}")
+
             # Initialize and start application
             await self.application.initialize()
             await self.application.start()
@@ -641,16 +658,29 @@ class TelegramBotManager:
     
     async def _handle_start(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         """Handle /start command"""
-        await update.message.reply_text(
+        base_text = (
             "👋 Привіт! Я бот для моніторингу X.com посилань.\n\n"
             "📌 Додайте мене в групу або канал, щоб я міг відстежувати посилання.\n\n"
-            "Команди:\n"
+            "📋 *Базові команди:*\n"
             "/ping - Встановити активну гілку для парсингу\n"
             "/status - Перевірити поточні налаштування\n"
             "/reset - Скинути фільтр гілки\n"
             "/chats - Список чатів де я є\n"
-            "/help - Допомога"
+            "/help - Формат накрутки\n\n"
         )
+
+        # Add admin commands info if available
+        if ADMIN_COMMANDS_AVAILABLE:
+            base_text += (
+                "🔐 *Адмін-команди:*\n"
+                "/iam\\_admin - Стати адміном (перший = власник)\n"
+                "/bot\\_help - Всі команди керування\n"
+                "/accounts - Список акаунтів\n"
+                "/monitors - Налаштування моніторів\n"
+                "/stats - Статистика\n"
+            )
+
+        await update.message.reply_text(base_text, parse_mode="Markdown")
     
     async def _handle_help(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         """Handle /help command"""
